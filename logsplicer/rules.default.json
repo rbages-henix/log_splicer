@@ -1,0 +1,53 @@
+{
+  "_doc": "Règles par défaut. Pour ajouter les vôtres : python splice.py fichier.log --rules mes_regles.json (mêmes clés ; vos règles passent AVANT celles-ci). Toutes les regex sont des regex Python (recherche partielle ; pour ignorer la casse sur un morceau : '(?i:morceau)'). Dans une règle, tous les champs présents doivent correspondre.",
+
+  "markers": {
+    "start": "Starting SquashTm using Java (?P<java>\\S+)",
+    "ready": "Started SquashTm in (?P<sec>[\\d.]+) seconds",
+    "profiles": "The following \\d+ profiles? are active: (?P<profiles>.*)",
+    "stop": "Stopping service \\[Tomcat\\]|Shutting down|Commencing graceful shutdown"
+  },
+
+  "categories": [
+    {"name": "Synchro Jira (plugin jirasync)", "logger": "jirasync|JiraReporting|JiraHelper"},
+    {"name": "Synchro Jira (plugin jirasync)", "message": "\\[JIRA-SYNC\\]"},
+    {"name": "Bugtracker : Azure DevOps", "stack": "plugin\\.bugtracker\\.azuredevops"},
+    {"name": "Bugtracker : Azure DevOps", "logger": "azuredevops"},
+    {"name": "Bugtracker : Jira", "logger": "bugtracker\\.jira"},
+    {"name": "Synchro GitLab (xsquash4gitlab)", "logger": "xsquash4gitlab"},
+    {"name": "Authentification / OAuth2 / OpenID", "logger": "OAuth2|\\.authentication\\.|openid|saml|ldap|Ldap"},
+    {"name": "Base de données / Liquibase", "logger": "liquibase|hikari|org\\.postgresql|org\\.jooq|org\\.hibernate\\.(engine\\.jdbc|exception)"},
+    {"name": "Base de données / Liquibase", "exception": "SQLException|PSQLException|DataAccessException|ConstraintViolation|JDBC"},
+    {"name": "Rapports (Jasper)", "logger": "(?i:jasper)|\\.report\\."},
+    {"name": "Framework au démarrage (Hibernate / Spring)", "logger": "^org\\.(hibernate|springframework|jooq|thymeleaf)"},
+    {"name": "Web / API (erreurs HTTP génériques)", "logger": "dispatcherServlet|HandlerExceptionLogger|exceptionresolver", "generic": true}
+  ],
+
+  "tags": [
+    {"name": "DNS / hôte introuvable", "any": "UnknownHostException|Name or service not known|nodename nor servname"},
+    {"name": "Timeout", "any": "SocketTimeout|ConnectTimeout|TimeoutException|(?i:timed? ?out)"},
+    {"name": "Connexion refusée / réseau", "any": "ConnectException|Connection refused|NoRouteToHost|Connection reset"},
+    {"name": "SSL / certificat", "any": "SSLHandshake|PKIX|CertificateException|SSLException|unable to find valid certification"},
+    {"name": "Authentification / droits", "any": "\\b40[13]\\b|Unauthorized|Forbidden|(?i:no credentials)|invalid_grant|(?i:access denied)|(?i:credentials)|BadCredentials"},
+    {"name": "Base de données", "any": "SQLException|PSQLException|(?i:deadlock)|could not execute (statement|query)|HikariPool|(?i:connection pool)"},
+    {"name": "Mémoire / ressources", "any": "OutOfMemoryError|GC overhead|Too many open files|No space left|StackOverflowError"},
+    {"name": "Bug applicatif probable", "any": "NullPointerException|NoSuchElementException|ClassCastException|IndexOutOfBounds|IllegalStateException|IllegalArgumentException"}
+  ],
+
+  "noise": [
+    {"reason": "Warning Hibernate connu au démarrage", "logger": "org\\.hibernate\\.orm\\.(cache|boot)", "levels": ["WARN"]},
+    {"reason": "Deprecation Hibernate Validator (HV000271)", "logger": "CascadingMetaDataBuilder", "levels": ["WARN"]},
+    {"reason": "Résolution de composants dynamiques Squash au démarrage", "logger": "AbstractDynamicComponentFactoryBean", "message": "No custom implementation type", "levels": ["WARN"]},
+    {"reason": "Warning Spring Security connu au démarrage", "logger": "InitializeUserDetailsBeanManagerConfigurer", "levels": ["WARN"]},
+    {"reason": "Warning Thymeleaf connu au démarrage", "logger": "ThymeleafAutoConfiguration", "message": "Cannot find template location", "levels": ["WARN"]},
+    {"reason": "Warning jOOQ sur la version de la base", "logger": "DefaultExecuteContext", "message": "Version mismatch", "levels": ["WARN"]},
+    {"reason": "Ping de session de l'interface (keep-alive)", "logger": "SessionPingController", "message": "^Ping session", "levels": ["WARN"]}
+  ],
+
+  "notable": [
+    {"label": "Échec d'authentification", "message": "Failed authentication"},
+    {"label": "Arrêt / fermeture", "message": "Stopping service|Shutting down|HikariPool-\\d+ - Shutdown"},
+    {"label": "Mémoire", "message": "(?i:out ?of ?memory)"},
+    {"label": "Suppression d'identifiants", "message": "Deleting all credentials"}
+  ]
+}

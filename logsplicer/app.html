@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ls-token" content="__TOKEN__">
+<title>Log Splicer</title>
+<style>
+:root{
+  color-scheme: light;
+  --bg:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666; --line:#e7e7e7; --axis:#c2c2c2;
+  --ring:rgba(11,11,11,.10); --hover:rgba(11,11,11,.04);
+  --accent:#257de0; --accent-ink:#1757ac; --accent-bg:rgba(37,125,224,.10);
+  --err:#dc3c3d; --err-ink:#b02a2b; --err-bg:rgba(220,60,61,.09);
+  --warn:#fbb315; --warn-ink:#7a5200; --warn-bg:rgba(251,179,21,.16);
+  --ok-ink:#006c10;
+  --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --axis:#474747;
+    --ring:rgba(255,255,255,.10); --hover:rgba(255,255,255,.05);
+    --accent:#338ced; --accent-ink:#84b9f3; --accent-bg:rgba(51,140,237,.16);
+    --err:#dc3c3d; --err-ink:#f28b8c; --err-bg:rgba(220,60,61,.16);
+    --warn:#fbb315; --warn-ink:#fbb315; --warn-bg:rgba(251,179,21,.14);
+    --ok-ink:#53c556;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --axis:#474747;
+  --ring:rgba(255,255,255,.10); --hover:rgba(255,255,255,.05);
+  --accent:#338ced; --accent-ink:#84b9f3; --accent-bg:rgba(51,140,237,.16);
+  --err:#dc3c3d; --err-ink:#f28b8c; --err-bg:rgba(220,60,61,.16);
+  --warn:#fbb315; --warn-ink:#fbb315; --warn-bg:rgba(251,179,21,.14);
+  --ok-ink:#53c556;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+h1,h2,h3{margin:0;font-weight:600}
+[hidden]{display:none!important}
+
+/* barre supérieure */
+.top{display:flex;align-items:center;gap:14px;padding:9px 16px;background:var(--surface);border-bottom:1px solid var(--line);flex:none}
+.brand{display:flex;align-items:center;gap:10px;cursor:pointer;border:0;background:none;padding:0}
+.logo{width:28px;height:28px;border-radius:8px;flex:none;background:var(--accent);position:relative;overflow:hidden}
+.logo::before,.logo::after{content:"";position:absolute;left:6px;right:6px;height:3px;border-radius:2px;background:#fff}
+.logo::before{top:8px}.logo::after{top:16px;right:11px}
+.brand h1{font-size:17px}
+.ver{color:var(--ink2);font-size:12px}
+.grow{flex:1}
+
+/* boutons */
+.btn{border:1px solid var(--ring);background:var(--surface);border-radius:6px;padding:5px 12px;cursor:pointer;line-height:1.4;font-size:13px}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.primary[disabled]{opacity:.45;cursor:default;filter:none}
+.btn.ghost{background:transparent}
+.btn.sm{padding:2px 8px;font-size:12px}
+.btn.danger{color:var(--err-ink)}
+.btn.big{padding:9px 22px;font-size:15px;border-radius:8px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+a.btn{text-decoration:none;display:inline-block}
+
+/* page d'accueil */
+#home{flex:1;overflow:auto}
+.page{max-width:960px;margin:0 auto;padding:20px 16px 48px;display:grid;gap:16px}
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:16px 18px}
+.card h2{font-size:15px;margin-bottom:10px}
+.drop{border:2px dashed var(--axis);border-radius:14px;background:var(--surface);padding:30px 20px;text-align:center;cursor:pointer;transition:border-color .12s,background .12s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-bg)}
+.drop .big-t{font-size:17px;font-weight:600}
+.drop .sub{color:var(--ink2);margin-top:4px}
+.drop .acts{margin-top:14px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.files{display:grid;gap:0}
+.frow{display:grid;grid-template-columns:28px minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.frow:first-child{border-top:0}
+.frow .n{color:var(--ink2);text-align:center;font-variant-numeric:tabular-nums}
+.frow .nm{min-width:0}
+.frow .nm b{font-weight:600;overflow-wrap:anywhere}
+.frow .mt{color:var(--ink2);font-size:12px}
+.frow .sz{color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.frow .ac{display:flex;gap:4px}
+.fhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.fhead h2{margin:0}
+.opts summary{cursor:pointer;font-weight:600}
+.og{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px;margin-top:12px}
+.og label{display:grid;gap:3px;font-size:12.5px;color:var(--ink2)}
+.og input{border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:5px 8px;color:var(--ink)}
+.og .wide{grid-column:1/-1}
+.og small{font-size:11.5px}
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* progression */
+.bar{height:10px;border-radius:6px;background:var(--hover);overflow:hidden;margin:10px 0 6px;border:1px solid var(--ring)}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:6px;width:0;transition:width .25s}
+.bar.ind i{width:35%;animation:ind 1.1s ease-in-out infinite alternate}
+@keyframes ind{from{margin-left:0}to{margin-left:65%}}
+@media (prefers-reduced-motion:reduce){.bar.ind i{animation:none;margin-left:30%}}
+.run .ph{font-weight:600}
+.run .st{color:var(--ink2);font-size:12.5px}
+.alert{border-radius:8px;padding:9px 12px;border:1px solid var(--ring);margin-top:10px}
+.alert.err{background:var(--err-bg);color:var(--err-ink);border-color:var(--err)}
+.alert.ok{background:var(--accent-bg);color:var(--accent-ink)}
+
+/* analyses récentes */
+.arow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.arow:first-of-type{border-top:0}
+.arow .t{font-weight:600;overflow-wrap:anywhere;cursor:pointer;background:none;border:0;padding:0;text-align:left;color:var(--accent-ink)}
+.arow .t:hover{text-decoration:underline}
+.arow .mt{color:var(--ink2);font-size:12px;grid-column:1}
+.arow .ac{grid-row:1/3;grid-column:2;display:flex;gap:6px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.chip{font-size:12px;border-radius:999px;padding:1px 9px;border:1px solid var(--ring);background:var(--hover);font-variant-numeric:tabular-nums}
+.chip.err{background:var(--err-bg);color:var(--err-ink);border-color:transparent}
+.chip.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:transparent}
+.empty{color:var(--ink2);padding:6px 0}
+
+/* vue rapport */
+#reportView{flex:1;min-height:0;display:flex;flex-direction:column}
+.rbar{display:flex;align-items:center;gap:10px;padding:7px 16px;border-bottom:1px solid var(--line);background:var(--surface);flex:none;flex-wrap:wrap}
+.rbar .rt{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rbar .rm{color:var(--ink2);font-size:12.5px}
+#frame{flex:1;min-height:0;width:100%;border:0;background:var(--bg)}
+
+/* bandeau & boîtes de dialogue */
+.banner{background:var(--warn-bg);color:var(--warn-ink);padding:7px 16px;border-bottom:1px solid var(--warn);flex:none}
+dialog{border:1px solid var(--ring);border-radius:12px;background:var(--surface);color:var(--ink);padding:0;width:min(780px,94vw)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.dh{padding:14px 18px 8px}
+.db{padding:0 18px 4px}
+.df{padding:10px 18px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono);border:1px solid var(--ring);background:var(--bg);border-radius:8px;padding:8px 10px;color:var(--ink);tab-size:2}
+.note{color:var(--ink2);font-size:12.5px;margin:2px 0 8px}
+.bye{margin:auto;text-align:center;padding:24px}
+.sw{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;padding:3px 8px;border:1px solid var(--ring);border-radius:6px;background:var(--surface)}
+.sw:has(input:checked){background:var(--accent-bg);color:var(--accent-ink);border-color:transparent}
+.chk{display:flex;gap:8px;align-items:center;padding:4px 0 6px;cursor:pointer}
+.cats{display:grid;gap:7px;margin:6px 0 12px}
+.cat{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start;cursor:pointer}
+.cat small{color:var(--ink2);font-size:12px;display:block}
+.tl{display:grid;gap:4px;font-size:12.5px;color:var(--ink2)}
+.tl textarea{min-height:84px;font-family:var(--sans);font-size:13px}
+.atab{width:100%;border-collapse:collapse;font-size:12.5px;margin:10px 0 4px}
+.atab th,.atab td{text-align:left;padding:4px 8px;border-top:1px solid var(--line);vertical-align:top}
+.atab th{color:var(--ink2);font-weight:600;border-top:0}
+.atab td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.atab .ex{color:var(--ink2);overflow-wrap:anywhere}
+.toast{position:fixed;right:18px;bottom:18px;max-width:420px;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.3);z-index:50}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <button class="brand" id="homeBtn" title="Accueil"><span class="logo" aria-hidden="true"></span><h1>Log Splicer</h1></button>
+  <span class="ver">v__VERSION__</span>
+  <span class="grow"></span>
+  <button class="btn ghost" id="rulesBtn" title="Règles personnalisées (catégories, bruit, évènements notables)">Règles…</button>
+  <button class="btn ghost" id="themeBtn" title="Basculer thème clair / sombre">Thème</button>
+  <button class="btn ghost" id="quitBtn" title="Arrêter le serveur local et fermer l'application">Quitter</button>
+</header>
+<div class="banner" id="banner" hidden></div>
+
+<main id="home">
+  <div class="page">
+    <section class="drop" id="drop" tabindex="0" role="button" aria-label="Ajouter des fichiers de logs">
+      <div class="big-t">Déposez ici vos fichiers de logs</div>
+      <div class="sub">.log, .txt, .gz, .zip — plusieurs fichiers possibles (rotation : ils seront lus dans l'ordre chronologique)</div>
+      <div class="acts">
+        <button class="btn primary" id="pickBtn" type="button">Choisir des fichiers…</button>
+      </div>
+      <input type="file" id="fileInput" multiple hidden>
+    </section>
+
+    <section class="card" id="filesCard" hidden>
+      <div class="fhead">
+        <h2 id="filesTitle">Fichiers à analyser</h2><span class="grow"></span>
+        <button class="btn sm" id="sortBtn" title="Classer par date de dernière modification (ordre des rotations)">Trier par date</button>
+        <button class="btn sm" id="clearBtn">Tout retirer</button>
+      </div>
+      <div class="files" id="files"></div>
+    </section>
+
+    <details class="card opts" id="opts">
+      <summary>Options d'analyse</summary>
+      <div class="og">
+        <label class="wide">Nom de l'analyse (facultatif)<input id="o_title" placeholder="ex. Client X — ticket 12345"></label>
+        <label>Écart max d'une chaîne d'erreurs (s)<input id="o_gap" type="number" min="0" step="0.5"></label>
+        <label>Contexte après l'erreur (s)<input id="o_context" type="number" min="0" step="1"></label>
+        <label>Historique du thread avant l'erreur (min)<input id="o_history_min" type="number" min="0" step="1"></label>
+        <label>Évènements d'historique par incident<input id="o_history_events" type="number" min="1" step="5"></label>
+        <label>Incidents détaillés par groupe<input id="o_max_incidents" type="number" min="1" step="5"></label>
+        <span></span>
+        <label>Depuis (facultatif)<input id="o_since" type="datetime-local"></label>
+        <label>Jusqu'à (facultatif)<input id="o_until" type="datetime-local"></label>
+      </div>
+    </details>
+
+    <div class="actions">
+      <button class="btn primary big" id="goBtn" disabled>Analyser</button>
+      <span class="hint" id="goHint" style="color:var(--ink2)">Ajoutez au moins un fichier.</span>
+    </div>
+
+    <section class="card run" id="run" hidden aria-live="polite">
+      <div class="ph" id="runPhase"></div>
+      <div class="bar" id="runBar"><i></i></div>
+      <div class="st" id="runStat"></div>
+      <div class="actions" style="margin-top:8px"><button class="btn" id="cancelBtn">Annuler</button></div>
+    </section>
+    <div class="alert err" id="runErr" hidden role="alert"></div>
+
+    <section class="card" id="recentCard">
+      <h2>Analyses récentes</h2>
+      <div id="recent"></div>
+    </section>
+  </div>
+</main>
+
+<section id="reportView" hidden>
+  <div class="rbar">
+    <button class="btn" id="backBtn">← Nouvelle analyse</button>
+    <span class="rt" id="rTitle"></span><span class="rm" id="rMeta"></span>
+    <span class="grow"></span>
+    <label class="sw" title="Les boutons « Copier » du rapport anonymisent le texte copié, avec les catégories et termes de l'export (mêmes pseudonymes). La sélection manuelle à la souris n'est pas concernée.">
+      <input type="checkbox" id="copyAnon"><span>Copie anonymisée</span></label>
+    <button class="btn" id="exportBtn" title="Rapport HTML autonome à joindre à un ticket, avec anonymisation possible">Exporter…</button>
+    <button class="btn danger" id="delBtn">Supprimer</button>
+  </div>
+  <iframe id="frame" title="Rapport d'analyse"></iframe>
+</section>
+
+<dialog id="exportDlg" aria-labelledby="exportTitle">
+  <div class="dh"><h2 id="exportTitle">Exporter le rapport HTML</h2>
+    <p class="note">Fichier autonome (aucune dépendance réseau), à joindre à un ticket.</p></div>
+  <div class="db">
+    <label class="chk"><input type="checkbox" id="anonOn"><b>Anonymiser le contenu avant l'export</b></label>
+    <div id="anonBox">
+      <p class="note">Les valeurs sensibles sont remplacées par des pseudonymes <b>cohérents</b> (USER-1, IP-2…) : regroupements et chaînes
+        d'erreurs restent lisibles. Le rapport affiché dans l'application n'est pas modifié.</p>
+      <div class="cats" id="anonCats"></div>
+      <label class="tl">Termes supplémentaires à masquer (un par ligne)
+        <textarea id="anonTerms" spellcheck="false" placeholder="Nom du client&#10;Nom de l'instance&#10;Noms de projets…"></textarea></label>
+      <p class="note">Insensible à la casse, remplacés partout (même à l'intérieur d'un mot) par TERME-1, TERME-2… Ces réglages sont mémorisés
+        (aperçu, export ou « Enregistrer ») et servent aussi aux boutons « Copier » quand <b>Copie anonymisée</b> est cochée.</p>
+      <div class="actions">
+        <button class="btn" id="anonSave" type="button" title="Mémorise les catégories et les termes, sans exporter">Enregistrer les réglages</button>
+        <button class="btn" id="anonPreview" type="button">Aperçu des remplacements</button>
+        <button class="btn" id="anonMap" type="button" title="JSON original → pseudonyme, à garder en interne : il contient les valeurs d'origine">Table de correspondance…</button>
+      </div>
+      <div id="anonRes"></div>
+      <div class="alert ok">L'anonymisation automatique ne peut pas tout détecter (noms écrits dans une phrase, clés de projet Jira…).
+        <b>Relisez le rapport avant de l'envoyer.</b></div>
+    </div>
+    <div class="alert err" id="exportErr" hidden role="alert"></div>
+  </div>
+  <div class="df">
+    <span class="grow"></span>
+    <button class="btn" id="exportCancel" type="button">Annuler</button>
+    <button class="btn primary" id="exportGo" type="button">Exporter</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<dialog id="rulesDlg" aria-labelledby="rulesTitle">
+  <div class="dh"><h2 id="rulesTitle">Règles personnalisées</h2>
+    <p class="note">JSON, mêmes clés que les règles par défaut (<code>categories</code>, <code>tags</code>, <code>noise</code>, <code>notable</code>, <code>markers</code>).
+      Elles passent <b>avant</b> les règles par défaut et s'appliquent aux <b>prochaines</b> analyses. Regex Python ; <code>(?i:…)</code> pour ignorer la casse.</p></div>
+  <div class="db">
+    <textarea id="rulesTxt" spellcheck="false" aria-label="Règles personnalisées (JSON)"></textarea>
+    <div class="alert err" id="rulesErr" hidden role="alert"></div>
+    <details style="margin-top:10px"><summary>Voir les règles par défaut (lecture seule)</summary>
+      <textarea id="rulesDef" readonly spellcheck="false" aria-label="Règles par défaut" style="min-height:220px;margin-top:8px"></textarea></details>
+  </div>
+  <div class="df">
+    <button class="btn" id="rulesEx" type="button">Insérer un exemple</button>
+    <span class="grow"></span>
+    <button class="btn" id="rulesCancel" type="button">Annuler</button>
+    <button class="btn primary" id="rulesSave" type="button">Enregistrer</button>
+  </div>
+</dialog>
+
+<script>
+(function(){
+'use strict';
+var TOKEN = document.querySelector('meta[name="ls-token"]').content;
+function $(s){ return document.querySelector(s); }
+function h(tag, attrs){
+  var el = document.createElement(tag);
+  if (attrs) for (var k in attrs) {
+    var v = attrs[k]; if (v == null || v === false) continue;
+    if (k === 'text') el.textContent = v;
+    else if (k === 'class') el.className = v;
+    else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (var i = 2; i < arguments.length; i++) {
+    var c = arguments[i]; if (c == null || c === false) continue;
+    if (Array.isArray(c)) c.forEach(function(x){ if (x != null && x !== false) el.append(x.nodeType ? x : document.createTextNode(String(x))); });
+    else el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+var LS = {
+  get: function(k, d){ try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch(e) { return d; } },
+  set: function(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} }
+};
+function api(method, path, body){
+  var opt = {method: method, headers: {'X-LS-Token': TOKEN}};
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  return fetch(path, opt).then(function(r){
+    return r.text().then(function(t){
+      var d = null; try { d = t ? JSON.parse(t) : {}; } catch(e) {}
+      if (!r.ok) { var err = new Error((d && d.error) || ('Erreur ' + r.status)); err.status = r.status; throw err; }
+      return d || {};
+    });
+  });
+}
+function fmtSize(n){
+  if (n == null) return '';
+  if (n < 1024) return n + ' o';
+  var u = ['Ko', 'Mo', 'Go', 'To'], i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n >= 100 ? Math.round(n) : n.toFixed(1)).toString().replace('.', ',') + ' ' + u[i];
+}
+function fmtDur(s){ s = Math.round(s); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
+function fmtMs(ms){ return ms == null ? '' : new Date(ms).toISOString().slice(0, 16).replace('T', ' '); }   /* horodatage « naïf » du log */
+function plural(n, w){ return n + ' ' + w + (n > 1 ? 's' : ''); }
+
+/* ------------------------------------------------------------------ thème */
+function applyTheme(doc){ var t = LS.get('logsplicer:theme', null); if (t && doc) doc.documentElement.setAttribute('data-theme', t); }
+applyTheme(document);
+$('#themeBtn').addEventListener('click', function(){
+  var cur = document.documentElement.getAttribute('data-theme');
+  var dark = cur ? cur === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var nx = dark ? 'light' : 'dark';
+  LS.set('logsplicer:theme', nx);
+  document.documentElement.setAttribute('data-theme', nx);
+  try { applyTheme($('#frame').contentDocument); } catch(e) {}
+});
+
+/* ------------------------------------------------------------------ vie du serveur local */
+var pingFails = 0, alive = true;
+function ping(){
+  if (!alive) return;
+  api('POST', '/api/ping').then(function(){ pingFails = 0; $('#banner').hidden = true; }, function(){
+    if (++pingFails >= 3) { $('#banner').textContent = 'Connexion perdue avec le serveur local : l\'application a probablement été fermée. Relancez LogSplicer.bat.'; $('#banner').hidden = false; }
+  });
+}
+setInterval(ping, 4000); ping();
+window.addEventListener('pagehide', function(){
+  if (alive && navigator.sendBeacon) navigator.sendBeacon('/api/bye?t=' + encodeURIComponent(TOKEN));
+});
+$('#quitBtn').addEventListener('click', function(){
+  if (busy && !confirm('Une analyse est en cours. Quitter quand même ?')) return;
+  api('POST', '/api/shutdown').then(finishQuit, finishQuit);
+});
+function finishQuit(){
+  alive = false;
+  document.body.replaceChildren(h('div', {class: 'bye'}, h('h2', {text: 'Log Splicer est arrêté'}),
+    h('p', {class: 'note', text: 'Vous pouvez fermer cette fenêtre. Relancez LogSplicer.bat pour rouvrir l\'application.'})));
+  try { window.close(); } catch(e) {}
+}
+
+/* ------------------------------------------------------------------ options (mémorisées) */
+var OPT = {gap: 2, context: 3, history_min: 15, history_events: 30, max_incidents: 20};
+var OPT_IDS = ['gap', 'context', 'history_min', 'history_events', 'max_incidents'];
+(function(){
+  var saved = LS.get('logsplicer:app:opts', {});
+  OPT_IDS.forEach(function(k){ $('#o_' + k).value = saved[k] != null ? saved[k] : OPT[k]; });
+  $('#opts').addEventListener('input', function(){
+    var o = {}; OPT_IDS.forEach(function(k){ o[k] = $('#o_' + k).value; }); LS.set('logsplicer:app:opts', o);
+  });
+})();
+function readParams(){
+  var p = {};
+  OPT_IDS.forEach(function(k){ var v = $('#o_' + k).value.trim(); if (v !== '') p[k] = v; });
+  if ($('#o_since').value) p.since = $('#o_since').value;
+  if ($('#o_until').value) p.until = $('#o_until').value;
+  return p;
+}
+
+/* ------------------------------------------------------------------ fichiers à analyser */
+var items = [], nextId = 1, manualOrder = false, busy = false, curXhr = null, curJob = null, cancelled = false;
+function addFiles(list){
+  Array.prototype.forEach.call(list, function(f){
+    if (!f.size && !f.type && f.name.indexOf('.') < 0) return;                      /* dossier déposé */
+    if (items.some(function(i){ return i.file && i.name === f.name && i.size === f.size && i.lm === f.lastModified; })) return;
+    items.push({id: nextId++, name: f.name, size: f.size, lm: f.lastModified, file: f});
+  });
+  afterAdd();
+}
+function addPaths(list){
+  list.forEach(function(f){
+    if (items.some(function(i){ return i.path === f.path; })) return;
+    items.push({id: nextId++, name: f.name, size: f.size, lm: f.lm || null, path: f.path});
+  });
+  afterAdd();
+}
+function sortByDate(){
+  items.sort(function(a, b){ return (a.lm || 0) - (b.lm || 0) || a.name.localeCompare(b.name, undefined, {numeric: true}); });
+}
+function afterAdd(){ if (!manualOrder) sortByDate(); renderFiles(); }
+function move(i, d){ var j = i + d; if (j < 0 || j >= items.length) return; var t = items[i]; items[i] = items[j]; items[j] = t; manualOrder = true; renderFiles(); }
+function renderFiles(){
+  var box = $('#files'); box.replaceChildren();
+  $('#filesCard').hidden = !items.length;
+  var total = items.reduce(function(s, i){ return s + (i.size || 0); }, 0);
+  $('#filesTitle').textContent = plural(items.length, 'fichier') + ' à analyser · ' + fmtSize(total);
+  items.forEach(function(it, idx){
+    box.append(h('div', {class: 'frow'},
+      h('span', {class: 'n', text: idx + 1}),
+      h('div', {class: 'nm'}, h('b', {text: it.name}),
+        h('div', {class: 'mt', text: (it.lm ? 'modifié le ' + new Date(it.lm).toLocaleString('fr-FR') : '') + (it.path ? ' · lu sur place : ' + it.path : '')})),
+      h('span', {class: 'sz', text: fmtSize(it.size)}),
+      h('span', {class: 'ac'},
+        h('button', {class: 'btn sm', title: 'Monter', 'aria-label': 'Monter ' + it.name, text: '↑', disabled: idx === 0 || busy || null, onclick: function(){ move(idx, -1); }}),
+        h('button', {class: 'btn sm', title: 'Descendre', 'aria-label': 'Descendre ' + it.name, text: '↓', disabled: idx === items.length - 1 || busy || null, onclick: function(){ move(idx, 1); }}),
+        h('button', {class: 'btn sm', title: 'Retirer', 'aria-label': 'Retirer ' + it.name, text: '✕', disabled: busy || null, onclick: function(){ items.splice(idx, 1); renderFiles(); }}))));
+  });
+  $('#goBtn').disabled = busy || !items.length;
+  $('#goHint').textContent = items.length ? (items.length > 1 ? 'Les fichiers seront lus dans l\'ordre ci-dessus.' : '') : 'Ajoutez au moins un fichier.';
+}
+$('#sortBtn').addEventListener('click', function(){ manualOrder = false; sortByDate(); renderFiles(); });
+$('#clearBtn').addEventListener('click', function(){ items = []; manualOrder = false; renderFiles(); });
+
+/* sélection : fenêtre native (le fichier n'est pas copié) puis, à défaut, sélecteur du navigateur */
+function pick(){
+  if (busy) return;
+  api('POST', '/api/pick').then(function(r){ if (r.files && r.files.length) addPaths(r.files); },
+    function(){ $('#fileInput').click(); });
+}
+$('#pickBtn').addEventListener('click', function(e){ e.stopPropagation(); pick(); });
+$('#fileInput').addEventListener('change', function(e){ addFiles(e.target.files); e.target.value = ''; });
+var drop = $('#drop');
+drop.addEventListener('click', pick);
+drop.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+['dragenter', 'dragover'].forEach(function(t){ window.addEventListener(t, function(e){ e.preventDefault(); if (!$('#home').hidden) drop.classList.add('over'); }); });
+['dragleave', 'drop'].forEach(function(t){ window.addEventListener(t, function(e){
+  e.preventDefault();
+  if (t === 'drop' || e.target === document.documentElement || !e.relatedTarget) drop.classList.remove('over');
+}); });
+window.addEventListener('drop', function(e){ if (!busy && !$('#home').hidden && e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+
+/* ------------------------------------------------------------------ envoi + analyse */
+function upload(it, onprog){
+  return new Promise(function(resolve, reject){
+    var x = new XMLHttpRequest(); curXhr = x;
+    x.open('POST', '/api/upload?name=' + encodeURIComponent(it.name) + '&t=' + encodeURIComponent(TOKEN));
+    x.upload.onprogress = function(e){ if (e.lengthComputable) onprog(e.loaded, e.total); };
+    x.onload = function(){
+      var d = {}; try { d = JSON.parse(x.responseText); } catch(e) {}
+      if (x.status === 200 && d.id) resolve(d.id); else reject(new Error(d.error || ('Envoi refusé (' + x.status + ')')));
+    };
+    x.onerror = function(){ reject(new Error('Envoi impossible : serveur local injoignable.')); };
+    x.onabort = function(){ reject(new Error('cancelled')); };
+    x.send(it.file);
+  });
+}
+function setRun(phase, pct, stat){
+  $('#runPhase').textContent = phase;
+  var bar = $('#runBar'); bar.classList.toggle('ind', pct == null);
+  bar.firstElementChild.style.width = pct == null ? '' : Math.max(2, Math.min(100, pct)) + '%';
+  $('#runStat').textContent = stat || '';
+}
+function setBusy(b){
+  busy = b; $('#run').hidden = !b; $('#goBtn').disabled = b || !items.length; $('#drop').style.opacity = b ? .5 : '';
+  $('#cancelBtn').disabled = false; renderFiles();
+}
+function showErr(msg){ var e = $('#runErr'); e.hidden = !msg; e.textContent = msg || ''; }
+
+async function analyze(){
+  if (busy || !items.length) return;
+  showErr(''); cancelled = false; setBusy(true);
+  try {
+    var sources = [], n = items.length, done = 0, totalBytes = items.reduce(function(s, i){ return s + (i.size || 0); }, 0);
+    for (var k = 0; k < n; k++) {
+      var it = items[k];
+      if (it.path) { sources.push({path: it.path}); continue; }
+      if (!it.uploadId) {
+        var base = done;
+        setRun('Envoi de ' + it.name + ' (' + (k + 1) + '/' + n + ')…', totalBytes ? 100 * base / totalBytes : null, fmtSize(base) + ' / ' + fmtSize(totalBytes));
+        it.uploadId = await upload(it, function(l){ setRun('Envoi de ' + it.name + ' (' + (k + 1) + '/' + n + ')…', totalBytes ? 100 * (base + l) / totalBytes : null, fmtSize(base + l) + ' / ' + fmtSize(totalBytes)); });
+      }
+      done += it.size || 0;
+      sources.push({upload: it.uploadId});
+    }
+    if (cancelled) throw new Error('cancelled');
+    setRun('Analyse en cours…', null, '');
+    var r = await api('POST', '/api/analyze', {sources: sources, params: readParams(), title: $('#o_title').value.trim()});
+    curJob = r.job;
+    await poll(r.job);
+  } catch (e) {
+    if (e.message !== 'cancelled') showErr(e.message);
+  } finally {
+    items.forEach(function(i){ delete i.uploadId; });      /* le serveur supprime les envois après analyse */
+    curJob = null; curXhr = null; setBusy(false);
+  }
+}
+function poll(id){
+  return new Promise(function(resolve, reject){
+    var t0 = Date.now();
+    (function tick(){
+      api('GET', '/api/job/' + id).then(function(j){
+        if (j.state === 'running') {
+          var pct = j.total ? 100 * j.done / j.total : null;
+          setRun('Analyse en cours… ' + (pct != null ? Math.round(pct) + ' %' : ''), pct,
+                 plural(j.events, 'évènement') + ' · ' + fmtSize(j.done) + (j.total ? ' / ' + fmtSize(j.total) : '') + ' · ' + fmtDur((Date.now() - t0) / 1000));
+          setTimeout(tick, 350);
+        } else if (j.state === 'done') {
+          items = []; manualOrder = false; renderFiles(); location.hash = '#/report/' + j.analysis; resolve();
+        } else if (j.state === 'cancelled') { resolve(); }
+        else reject(new Error(j.error || 'Analyse échouée.'));
+      }, reject);
+    })();
+  });
+}
+$('#goBtn').addEventListener('click', analyze);
+$('#cancelBtn').addEventListener('click', function(){
+  cancelled = true; $('#cancelBtn').disabled = true; setRun('Annulation…', null, '');
+  if (curXhr) { try { curXhr.abort(); } catch(e) {} }
+  if (curJob) api('POST', '/api/job/' + curJob + '/cancel').catch(function(){});
+});
+
+/* ------------------------------------------------------------------ analyses récentes + routage */
+var analyses = [];
+function loadAnalyses(){ return api('GET', '/api/analyses').then(function(r){ analyses = r.analyses || []; renderRecent(); }, function(){}); }
+function renderRecent(){
+  var box = $('#recent'); box.replaceChildren();
+  if (!analyses.length) { box.append(h('div', {class: 'empty', text: 'Aucune analyse pour l\'instant : déposez un fichier de logs ci-dessus.'})); return; }
+  analyses.forEach(function(a){
+    var per = a.first != null ? fmtMs(a.first) + ' → ' + fmtMs(a.last) : '';
+    box.append(h('div', {class: 'arow'},
+      h('button', {class: 't', text: a.title, onclick: function(){ location.hash = '#/report/' + a.id; }}),
+      h('div', {class: 'mt', text: 'analysé le ' + a.created + ' · ' + plural(a.files.length, 'fichier') + ' · ' + plural(a.lines, 'ligne') + (per ? ' · ' + per : '')}),
+      h('div', {class: 'chips'},
+        h('span', {class: 'chip err', text: a.errors + ' ERROR'}), h('span', {class: 'chip warn', text: a.warns + ' WARN'}),
+        h('span', {class: 'chip', text: plural(a.groups, 'groupe')}), h('span', {class: 'chip', text: plural(a.incidents, 'incident')}),
+        h('span', {class: 'chip', text: a.noise + ' bruit'}), a.runs ? h('span', {class: 'chip', text: plural(a.runs, 'démarrage')}) : null),
+      h('div', {class: 'ac'},
+        h('button', {class: 'btn sm', text: 'Ouvrir', onclick: function(){ location.hash = '#/report/' + a.id; }}),
+        h('button', {class: 'btn sm danger', text: 'Supprimer', onclick: function(){ delAnalysis(a); }}))));
+  });
+}
+function delAnalysis(a){
+  if (!confirm('Supprimer l\'analyse « ' + a.title + ' » ? Le fichier de logs d\'origine n\'est pas touché.')) return;
+  api('DELETE', '/api/analysis/' + a.id).then(function(){ if (location.hash.indexOf(a.id) >= 0) location.hash = '#/'; return loadAnalyses(); },
+    function(e){ showErr(e.message); });
+}
+function route(){
+  var m = /^#\/report\/([0-9a-z-]+)$/.exec(location.hash);
+  var rv = $('#reportView'), home = $('#home');
+  if (!m) {
+    rv.hidden = true; home.hidden = false; $('#frame').removeAttribute('src'); document.title = 'Log Splicer'; loadAnalyses(); return;
+  }
+  var a = analyses.filter(function(x){ return x.id === m[1]; })[0];
+  function show(a){
+    home.hidden = true; rv.hidden = false;
+    $('#rTitle').textContent = a ? a.title : 'Analyse'; document.title = (a ? a.title + ' — ' : '') + 'Log Splicer';
+    $('#rMeta').textContent = a ? '· ' + a.created : '';
+    var f = $('#frame'); f.onload = function(){ try { applyTheme(f.contentDocument); } catch(e) {} };
+    f.src = '/report/' + m[1] + '?t=' + encodeURIComponent(TOKEN);
+    $('#delBtn').onclick = function(){ if (a) delAnalysis(a); };
+  }
+  if (a) show(a); else loadAnalyses().then(function(){ show(analyses.filter(function(x){ return x.id === m[1]; })[0]); });
+}
+window.addEventListener('hashchange', route);
+$('#homeBtn').addEventListener('click', function(){ location.hash = '#/'; });
+$('#backBtn').addEventListener('click', function(){ location.hash = '#/'; });
+
+/* ------------------------------------------------------------------ export (avec anonymisation facultative) */
+var exportDlg = $('#exportDlg'), anonCats = [];
+function currentId(){ var m = /^#\/report\/([0-9a-z-]+)$/.exec(location.hash); return m ? m[1] : null; }
+function toast(msg){ var t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function(){ t.hidden = true; }, 6000); }
+function saveBlob(blob, name){
+  var url = URL.createObjectURL(blob), a = h('a', {href: url, download: name});
+  document.body.append(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(url); }, 15000);
+}
+function anonPayload(){
+  var cats = Array.prototype.map.call($('#anonCats').querySelectorAll('input:checked'), function(i){ return i.getAttribute('data-cat'); });
+  return {categories: cats, terms: $('#anonTerms').value.split('\n')};
+}
+function syncAnon(){
+  var on = $('#anonOn').checked; $('#anonBox').hidden = !on; $('#exportGo').textContent = on ? 'Exporter (anonymisé)' : 'Exporter';
+}
+function exportErr(msg){ var e = $('#exportErr'); e.hidden = !msg; e.textContent = msg || ''; }
+$('#exportBtn').addEventListener('click', function(){
+  if (!currentId()) return;
+  exportErr(''); $('#anonRes').replaceChildren();
+  api('GET', '/api/anon').then(function(r){
+    var s = r.settings; anonCats = r.categories;
+    var sel = s.categories || r.categories.map(function(c){ return c.key; });
+    $('#anonOn').checked = !!s.anonymize; $('#anonTerms').value = (s.terms || []).join('\n');
+    var box = $('#anonCats'); box.replaceChildren();
+    r.categories.forEach(function(c){
+      box.append(h('label', {class: 'cat'}, h('input', {type: 'checkbox', 'data-cat': c.key, checked: sel.indexOf(c.key) >= 0 || null}),
+        h('span', null, h('b', {text: c.label}), h('small', {text: c.desc + ' → ' + c.example}))));
+    });
+    syncAnon(); exportDlg.showModal();
+  }, function(e){ showErr(e.message); });
+});
+$('#anonOn').addEventListener('change', syncAnon);
+$('#anonSave').addEventListener('click', function(){
+  exportErr('');
+  api('PUT', '/api/anon', Object.assign(anonPayload(), {anonymize: $('#anonOn').checked})).then(function(){
+    toast('Réglages d\'anonymisation enregistrés (export et boutons « Copier »).');
+  }, function(e){ exportErr(e.message); });
+});
+/* interrupteur « Copie anonymisée » : lu par le rapport (même origine) à chaque clic sur un bouton Copier ; activé par défaut */
+(function(){
+  var cb = $('#copyAnon'); cb.checked = LS.get('logsplicer:app:copyAnon', true);
+  cb.addEventListener('change', function(){
+    LS.set('logsplicer:app:copyAnon', cb.checked);
+    toast(cb.checked ? 'Les boutons « Copier » du rapport anonymisent maintenant le texte copié.' : 'Attention : les boutons « Copier » copient maintenant le texte d\'origine, non anonymisé.');
+  });
+})();
+$('#exportCancel').addEventListener('click', function(){ exportDlg.close(); });
+function renderAnonRes(rep){
+  var label = {terms: 'Termes personnalisés'}; anonCats.forEach(function(c){ label[c.key] = c.label; });
+  var rows = rep.categories.concat(rep.terms ? ['terms'] : []).map(function(c){
+    var ex = (rep.examples[c] || []).slice(0, 3).map(function(p){ return p[0] + ' → ' + p[1]; }).join('  ·  ');
+    return h('tr', null, h('td', {text: label[c] || c}), h('td', {class: 'n', text: rep.counts[c] || 0}),
+      h('td', {class: 'n', text: rep.distinct[c] != null ? rep.distinct[c] : '—'}), h('td', {class: 'ex', text: ex || (c === 'secrets' ? 'valeurs remplacées par ***' : c === 'urlparams' ? 'valeurs remplacées par … (?clé=…)' : '')}));
+  });
+  $('#anonRes').replaceChildren(h('table', {class: 'atab'},
+    h('thead', null, h('tr', null, h('th', {text: 'Catégorie'}), h('th', {text: 'Occurrences'}), h('th', {text: 'Valeurs distinctes'}), h('th', {text: 'Exemples (original → pseudonyme)'}))),
+    h('tbody', null, rows)),
+    h('p', {class: 'note', text: rep.total + ' remplacement(s) dans le rapport (occurrences affichées, pas dans le fichier de logs brut).'}));
+}
+$('#anonPreview').addEventListener('click', function(){
+  var id = currentId(); exportErr('');
+  api('POST', '/api/analysis/' + id + '/anonymize', anonPayload()).then(renderAnonRes, function(e){ exportErr(e.message); });
+});
+$('#anonMap').addEventListener('click', function(){
+  var id = currentId(); exportErr('');
+  api('POST', '/api/analysis/' + id + '/anonymize', Object.assign(anonPayload(), {mapping: true})).then(function(rep){
+    renderAnonRes(rep);
+    saveBlob(new Blob([JSON.stringify(rep.mapping, null, 1)], {type: 'application/json'}), 'table-de-correspondance.json');
+    toast('Table de correspondance enregistrée : elle contient les valeurs d\'origine, ne l\'envoyez pas avec le rapport.');
+  }, function(e){ exportErr(e.message); });
+});
+$('#exportGo').addEventListener('click', function(){
+  var id = currentId(), on = $('#anonOn').checked, btn = $('#exportGo'); exportErr('');
+  btn.disabled = true;
+  fetch('/report/' + id + '/export', {method: 'POST', headers: {'X-LS-Token': TOKEN, 'Content-Type': 'application/json'},
+                                       body: JSON.stringify(Object.assign(anonPayload(), {anonymize: on}))})
+    .then(function(r){
+      if (!r.ok) return r.json().then(function(d){ throw new Error(d.error || ('Erreur ' + r.status)); });
+      var m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+      return r.blob().then(function(b){ saveBlob(b, m ? m[1] : 'rapport.splice.html'); });
+    })
+    .then(function(){ exportDlg.close(); toast(on ? 'Rapport anonymisé exporté. Relisez-le avant de l\'envoyer.' : 'Rapport exporté (non anonymisé).'); },
+          function(e){ exportErr(e.message); })
+    .then(function(){ btn.disabled = false; });
+});
+
+/* ------------------------------------------------------------------ règles personnalisées */
+var rulesDlg = $('#rulesDlg'), rulesExample = '';
+$('#rulesBtn').addEventListener('click', function(){
+  $('#rulesErr').hidden = true;
+  api('GET', '/api/rules').then(function(r){
+    rulesExample = r.example; $('#rulesTxt').value = r.user; $('#rulesDef').value = r.default;
+    rulesDlg.showModal(); $('#rulesTxt').focus();
+  }, function(e){ showErr(e.message); });
+});
+$('#rulesEx').addEventListener('click', function(){
+  var t = $('#rulesTxt'); if (!t.value.trim() || confirm('Remplacer le contenu par l\'exemple ?')) t.value = rulesExample;
+});
+$('#rulesTxt').addEventListener('input', function(){ $('#rulesErr').hidden = true; });
+$('#rulesEx').addEventListener('click', function(){ $('#rulesErr').hidden = true; });
+$('#rulesCancel').addEventListener('click', function(){ rulesDlg.close(); });
+$('#rulesSave').addEventListener('click', function(){
+  api('PUT', '/api/rules', {text: $('#rulesTxt').value}).then(function(){ rulesDlg.close(); },
+    function(e){ var er = $('#rulesErr'); er.textContent = e.message; er.hidden = false; });
+});
+
+/* ------------------------------------------------------------------ démarrage */
+renderFiles();
+api('GET', '/api/state').then(function(s){
+  analyses = s.analyses || [];
+  route();
+  if (s.preload && s.preload.length && location.hash.indexOf('#/report/') !== 0) {   /* fichiers passés à la ligne de commande : analyse immédiate */
+    addPaths(s.preload.map(function(p){ return {path: p.path, name: p.name, size: p.size, lm: null}; }));
+    analyze();
+  }
+}, function(e){ route(); showErr(e.message); });
+})();
+</script>
+</body>
+</html>

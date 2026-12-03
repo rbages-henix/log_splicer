@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Log Splicer — rapport</title>
+<style>
+:root{
+  color-scheme: light;
+  --bg:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666; --line:#e7e7e7; --axis:#c2c2c2;
+  --ring:rgba(11,11,11,.10); --hover:rgba(11,11,11,.04);
+  --accent:#257de0; --accent-ink:#1757ac; --accent-bg:rgba(37,125,224,.10);
+  --err:#dc3c3d; --err-ink:#b02a2b; --err-bg:rgba(220,60,61,.09);
+  --warn:#fbb315; --warn-ink:#7a5200; --warn-bg:rgba(251,179,21,.16);
+  --ok-ink:#006c10;
+  --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --axis:#474747;
+    --ring:rgba(255,255,255,.10); --hover:rgba(255,255,255,.05);
+    --accent:#338ced; --accent-ink:#84b9f3; --accent-bg:rgba(51,140,237,.16);
+    --err:#dc3c3d; --err-ink:#f28b8c; --err-bg:rgba(220,60,61,.16);
+    --warn:#fbb315; --warn-ink:#fbb315; --warn-bg:rgba(251,179,21,.14);
+    --ok-ink:#53c556;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --axis:#474747;
+  --ring:rgba(255,255,255,.10); --hover:rgba(255,255,255,.05);
+  --accent:#338ced; --accent-ink:#84b9f3; --accent-bg:rgba(51,140,237,.16);
+  --err:#dc3c3d; --err-ink:#f28b8c; --err-bg:rgba(220,60,61,.16);
+  --warn:#fbb315; --warn-ink:#fbb315; --warn-bg:rgba(251,179,21,.14);
+  --ok-ink:#53c556;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans)}
+button,input,select{font:inherit;color:inherit}
+h1,h2,h3{margin:0;font-weight:600}
+.wrap{max-width:1560px;margin:0 auto;padding:0 16px}
+
+/* en-tête */
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 10px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{width:30px;height:30px;border-radius:8px;flex:none;background:var(--accent);position:relative;overflow:hidden}
+.logo::before,.logo::after{content:"";position:absolute;left:6px;right:6px;height:3px;border-radius:2px;background:#fff}
+.logo::before{top:9px}.logo::after{top:17px;right:12px}
+.brand h1{font-size:18px;letter-spacing:.1px}
+.sub{color:var(--ink2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* boutons */
+.btn{border:1px solid var(--ring);background:var(--surface);border-radius:6px;padding:4px 10px;cursor:pointer;line-height:1.4;font-size:12.5px}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent}
+.btn.sm{padding:2px 8px;font-size:12px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:4px 0 12px}
+.kpi{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:10px 14px}
+.kpi .l{color:var(--ink2);font-size:12px}
+.kpi .v{font-size:26px;font-weight:600;line-height:1.15;margin-top:2px}
+.kpi .s{color:var(--ink2);font-size:12px;margin-top:2px}
+.kpi.err .v{color:var(--err-ink)} .kpi.warn .v{color:var(--warn-ink)}
+
+/* panneaux */
+.panel{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:10px 14px 8px;margin-bottom:12px;position:relative}
+.panel-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+.panel-h h2{font-size:14px}
+.hint{color:var(--ink2);font-size:12px}
+#rangeInfo{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--accent-bg);color:var(--accent-ink);border-radius:999px;padding:1px 10px;font-size:12px}
+.tl{width:100%;user-select:none;touch-action:none;overflow-x:auto;overflow-y:hidden}
+.tl svg{display:block;overflow:visible}
+.tl text{fill:var(--ink2);font:11px var(--sans)}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--ring);box-shadow:0 4px 14px rgba(0,0,0,.18);border-radius:8px;padding:6px 10px;font-size:12px;z-index:5;white-space:nowrap}
+.tip b{font-weight:600}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:baseline}
+
+/* mise en page */
+.layout{display:grid;grid-template-columns:272px minmax(0,1fr);gap:14px;align-items:start;padding-bottom:40px}
+@media (max-width:920px){.layout{grid-template-columns:1fr}.side{position:static!important;max-height:none!important}}
+.side{position:sticky;top:10px;max-height:calc(100vh - 20px);overflow:auto;background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:12px}
+.side h3{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink2);margin:14px 0 6px;display:flex;justify-content:space-between;align-items:center}
+.side h3:first-child{margin-top:0}
+.side h3 button{border:0;background:none;color:var(--accent-ink);cursor:pointer;font-size:11.5px;text-transform:none;letter-spacing:0;padding:0}
+.search{width:100%;border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:6px 9px}
+.flt{display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:6px;cursor:pointer;width:100%;border:0;background:none;text-align:left}
+.flt:hover{background:var(--hover)}
+.flt[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent-ink);font-weight:600}
+.flt .n{margin-left:auto;color:var(--ink2);font-variant-numeric:tabular-nums;font-size:12px;flex:none}
+.flt .t{overflow:hidden;text-overflow:ellipsis}
+.flt input{margin:0}
+select.sel{width:100%;border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:5px 7px}
+.check{display:flex;gap:8px;align-items:center;padding:3px 4px;cursor:pointer}
+
+/* onglets */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:10px;flex-wrap:wrap;align-items:flex-end}
+.tab{border:0;background:none;padding:8px 14px;cursor:pointer;border-bottom:2px solid transparent;color:var(--ink2);font-weight:500}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tab .n{background:var(--hover);border-radius:999px;padding:0 7px;font-size:12px;margin-left:6px;font-variant-numeric:tabular-nums}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center;padding-bottom:6px;flex-wrap:wrap}
+.tools label{color:var(--ink2);font-size:12.5px}
+
+/* catégories et groupes */
+.cat{margin-bottom:14px}
+.cat>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;padding:6px 2px;font-weight:600;font-size:14.5px}
+.cat>summary::-webkit-details-marker{display:none}
+.cat>summary::before{content:"▸";color:var(--ink2);font-size:12px;width:12px;transition:transform .1s}
+.cat[open]>summary::before{transform:rotate(90deg)}
+.cat .cs{color:var(--ink2);font-weight:400;font-size:12.5px}
+.grp{background:var(--surface);border:1px solid var(--ring);border-left:4px solid var(--warn);border-radius:8px;margin:6px 0}
+.grp.err{border-left-color:var(--err)}
+.grp.open{box-shadow:0 1px 8px rgba(0,0,0,.08)}
+.grp-h{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:8px 12px;cursor:pointer}
+.grp-h:hover{background:var(--hover)}
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:5px;padding:0 6px;font-size:11px;font-weight:700;letter-spacing:.03em;line-height:18px;white-space:nowrap}
+.badge.err{background:var(--err-bg);color:var(--err-ink)}
+.badge.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.badge.info{background:var(--hover);color:var(--ink2)}
+.badge.dbg{background:var(--hover);color:var(--ink2)}
+.title{font-family:var(--mono);font-size:12.5px;word-break:break-word;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.grp.open .title{-webkit-line-clamp:unset;display:block}
+.grp-meta{grid-column:2;display:flex;gap:6px 10px;flex-wrap:wrap;align-items:center;color:var(--ink2);font-size:12px}
+.cnt{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;line-height:1.1}
+.cnt small{display:block;font-size:11px;font-weight:400;color:var(--ink2)}
+.right{grid-column:3;grid-row:1 / span 2;display:flex;align-items:center;gap:14px}
+.pill{background:var(--hover);border-radius:999px;padding:0 8px;font-size:11.5px;color:var(--ink2);white-space:nowrap;line-height:18px}
+.pill.tag{background:var(--accent-bg);color:var(--accent-ink)}
+.pill.per{background:var(--warn-bg);color:var(--warn-ink)}
+.pill.boot{background:var(--hover);color:var(--ink2);border:1px solid var(--line)}
+.spark{display:block}
+.spark rect{shape-rendering:crispEdges}
+.grp-b{border-top:1px solid var(--line);padding:10px 14px 12px}
+.kv{display:grid;grid-template-columns:140px minmax(0,1fr);gap:4px 12px;margin-bottom:10px;font-size:12.5px}
+.kv dt{color:var(--ink2)} .kv dd{margin:0;min-width:0}
+.kv ul{list-style:none;margin:0;padding:0}
+.kv li{display:flex;gap:8px;align-items:baseline;padding:1px 0}
+.kv li .x{color:var(--ink2);flex:none;font-variant-numeric:tabular-nums}
+.kv li .m{font-family:var(--mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.kv li .m.wrap{white-space:normal;overflow-wrap:anywhere}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.inc{border:1px solid var(--line);border-radius:6px;margin:5px 0;background:var(--bg)}
+.inc-h{display:flex;gap:10px;align-items:center;padding:5px 10px;cursor:pointer;font-size:12.5px;flex-wrap:wrap}
+.inc-h:hover{background:var(--hover)}
+.inc-h .t{font-family:var(--mono);font-size:12px}
+.inc-h .u{font-family:var(--mono);font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch}
+.caret{color:var(--ink2);width:10px;font-size:11px}
+.inc-b{padding:6px 10px 10px;border-top:1px solid var(--line);overflow-x:auto}
+.ev{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);gap:8px;align-items:baseline;font-family:var(--mono);font-size:12px;padding:1px 0}
+.ev .ln{color:var(--ink2);min-width:5ch;text-align:right}
+.ev .tm{color:var(--ink2)}
+.ev .lg{color:var(--accent-ink)}
+.ev .ms{white-space:pre-wrap;overflow-wrap:anywhere}
+.ev.ctx{opacity:.78}
+.ev .off{color:var(--accent-ink);font-weight:600}
+.pill.req{background:var(--accent-bg);color:var(--accent-ink)}
+.reqline{background:var(--accent-bg);border-radius:6px;padding:5px 10px;margin:4px 0 6px;font-size:12.5px}
+.ev .cl{color:var(--ink2)}
+.sep{font-size:11px;color:var(--ink2);text-transform:uppercase;letter-spacing:.06em;margin:8px 0 2px}
+.stack{font-family:var(--mono);font-size:11.5px;margin:3px 0 6px 12px;border-left:2px solid var(--line);padding-left:10px;overflow-x:auto}
+.stack div{white-space:pre;line-height:1.35}
+.st-h{color:var(--err-ink);font-weight:600}
+.st-app{color:var(--ink)}
+.st-fw{color:var(--ink2)}
+.st-more{color:var(--ink2);font-style:italic}
+.note{color:var(--ink2);font-size:12px;margin:6px 0}
+.empty{padding:40px 10px;text-align:center;color:var(--ink2)}
+
+/* bruit */
+table.nz{width:100%;border-collapse:collapse;font-size:12.5px;background:var(--surface);border:1px solid var(--ring);border-radius:8px;overflow:hidden}
+.nz th{text-align:left;font-weight:600;color:var(--ink2);font-size:11.5px;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.nz td{padding:5px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.nz tr.r{cursor:pointer}.nz tr.r:hover{background:var(--hover)}
+.nz td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nz td.msg{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;min-width:300px}
+.nz td,.nz th{vertical-align:top}
+.nz td.lg{white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.tw{overflow-x:auto;border-radius:8px}
+.nz tr.det td{background:var(--bg)}
+.nz .nsec td{background:var(--hover);font-weight:600;font-size:12.5px}
+h2.sec{font-size:15px;margin:16px 0 6px}
+.anonbar{background:var(--accent-bg);color:var(--accent-ink);border:1px solid var(--ring);border-radius:8px;padding:7px 12px;margin:2px 0 10px;font-size:12.5px}
+body.embedded .top{display:none}
+body.embedded .wrap{padding-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>
+      <div><h1>Log Splicer</h1><div class="sub" id="subtitle"></div></div></div>
+    <div><button class="btn ghost" id="themeBtn" title="Basculer thème clair / sombre">Thème</button></div>
+  </header>
+  <div class="anonbar" id="anonbar" role="note" hidden></div>
+  <section class="kpis" id="kpis" aria-label="Synthèse"></section>
+  <section class="panel" aria-label="Chronologie">
+    <div class="panel-h"><h2>Chronologie</h2>
+      <span class="hint">Glissez sur le graphique pour limiter l'analyse à une période · un clic réinitialise · ↻n = démarrage n° n de l'application</span>
+      <div id="rangeInfo"></div></div>
+    <div class="tl" id="tl"></div>
+    <div class="tip" id="tlTip" hidden></div>
+  </section>
+  <div class="layout">
+    <aside class="side" id="side" aria-label="Filtres"></aside>
+    <main>
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div id="view"></div>
+    </main>
+  </div>
+</div>
+<script id="data" type="application/json">/*__LOGSPLICER_DATA__*/null</script>
+<script>
+(function(){
+'use strict';
+var D;
+try { D = JSON.parse(document.getElementById('data').textContent); } catch(e) { D = null; }
+if (!D) { document.body.textContent = 'Aucune donnée : ce fichier est le gabarit. Lancez : python splice.py <fichier.log>'; return; }
+
+/* ------------------------------------------------------------------ utilitaires */
+function h(tag, p) {
+  var e = document.createElement(tag);
+  if (p) for (var k in p) {
+    var v = p[k]; if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (var i = 2; i < arguments.length; i++) add(e, arguments[i]);
+  return e;
+}
+function add(e, c) {
+  if (c == null || c === false) return;
+  if (Array.isArray(c)) { c.forEach(function(x){ add(e, x); }); return; }
+  e.append(c.nodeType ? c : document.createTextNode(String(c)));
+}
+var NS = 'http://www.w3.org/2000/svg';
+function sv(tag, a) {
+  var e = document.createElementNS(NS, tag);
+  if (a) for (var k in a) e.setAttribute(k, a[k]);
+  for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (c) e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+function $(s) { return document.querySelector(s); }
+var pad = function(n){ return String(n).padStart(2, '0'); };
+var fr = function(n){ return Number(n).toLocaleString('fr-FR'); };
+var dayOf = function(ms){ return Math.floor(ms / 86400000); };
+var META = D.meta, TL = D.timeline, RUNS = D.runs || [];
+var MULTI = dayOf(META.first) !== dayOf(META.last);
+function hms(ms){ var d = new Date(ms); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()); }
+function ymd(ms){ var d = new Date(ms); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+function fmt(ms){ return MULTI ? ymd(ms).slice(5) + ' ' + hms(ms) : hms(ms); }
+function fmtFull(ms){ return ymd(ms) + ' ' + hms(ms); }
+function fmtMs(ms){ return fmtFull(ms) + '.' + String(((ms % 1000) + 1000) % 1000).padStart(3, '0'); }
+function dur(s){
+  if (s < 10) return s.toFixed(1) + ' s';
+  if (s < 120) return Math.round(s) + ' s';
+  if (s < 5400) return Math.round(s / 60) + ' min';
+  var hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60); return hh + ' h ' + pad(mm);
+}
+var LS = {
+  get: function(k, d){ try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch(e) { return d; } },
+  set: function(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} }
+};
+function copyText(text, btn) {
+  function done(label){ if (!btn) return; var o = btn.dataset.l || btn.textContent; btn.dataset.l = o; btn.textContent = label; setTimeout(function(){ btn.textContent = o; }, label.length > 12 ? 2800 : 1400); }
+  function write(t, okLabel){
+    function fallback(){
+      var ta = h('textarea', {style: 'position:fixed;opacity:0'}); ta.value = t; document.body.append(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch(e) {} ta.remove(); done(ok ? okLabel : 'Échec');
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(function(){ done(okLabel); }, fallback);
+    else fallback();
+  }
+  /* Dans l'application, l'interrupteur « Copie anonymisée » de la barre du haut anonymise le texte copié (mêmes
+     pseudonymes que l'export). En cas d'échec on ne copie RIEN plutôt que le texte d'origine. */
+  if (APP && APP.analysis && LS.get('logsplicer:app:copyAnon', true)) {
+    if (btn) { btn.dataset.l = btn.dataset.l || btn.textContent; btn.textContent = 'Anonymisation…'; }
+    fetch('/api/analysis/' + APP.analysis + '/anon-text', {method: 'POST', headers: {'X-LS-Token': APP.token, 'Content-Type': 'application/json'},
+                                                          body: JSON.stringify({text: text})})
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(d){ write(d.text, 'Copié (anonymisé) ✓'); },
+            function(){ done('Échec : rien copié'); });
+    return;
+  }
+  write(text, 'Copié ✓');
+}
+function badge(level) {
+  var c = level === 'ERROR' ? 'err' : level === 'WARN' ? 'warn' : level === 'DEBUG' ? 'dbg' : 'info';
+  var g = level === 'ERROR' ? '✕ ' : level === 'WARN' ? '▲ ' : '';
+  return h('span', {class: 'badge ' + c, text: g + level});
+}
+function fileTag(f) { return META.files.length > 1 ? META.files[f].name + ':' : ''; }
+
+/* ------------------------------------------------------------------ état */
+var S = {
+  tab: 'problems', q: '', lvl: {ERROR: true, WARN: true}, cats: new Set(), tags: new Set(), run: 'all',
+  range: null, sort: 'sev', showMuted: false, open: new Set(), openInc: new Set(), noiseAll: false
+};
+/* Mode application : le serveur local injecte window.LOGSPLICER_APP (jeton + groupes masqués, partagés entre analyses).
+   Rapport exporté / ouvert seul : repli sur le localStorage du navigateur. */
+var APP = window.LOGSPLICER_APP || null;
+if (APP && window.parent !== window) document.body.classList.add('embedded');
+var muted = new Set(APP ? APP.muted : LS.get('logsplicer:muted:v1', []));
+function saveMuted(){
+  if (!APP) return LS.set('logsplicer:muted:v1', Array.from(muted));
+  try {
+    fetch('/api/muted', {method: 'PUT', headers: {'X-LS-Token': APP.token, 'Content-Type': 'application/json'},
+                         body: JSON.stringify({muted: Array.from(muted)})}).catch(function(){});
+  } catch(e) {}
+}
+var G = D.groups;
+G.forEach(function(g){ g._blob = null; });
+
+/* ------------------------------------------------------------------ thème */
+(function(){
+  var t = LS.get('logsplicer:theme', null);
+  if (t) document.documentElement.setAttribute('data-theme', t);
+  $('#themeBtn').addEventListener('click', function(){
+    var cur = document.documentElement.getAttribute('data-theme');
+    var dark = cur ? cur === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var nx = dark ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', nx); LS.set('logsplicer:theme', nx);
+  });
+})();
+
+/* ------------------------------------------------------------------ recherche / filtres */
+function blob(g) {
+  if (g._blob) return g._blob;
+  var parts = [g.title, g.category, g.tags.join(' '), g.chain.join(' ')];
+  g.where.forEach(function(w){ parts.push(w[0], w[2]); });
+  ['threads', 'uris', 'users', 'clients', 'frames'].forEach(function(k){ g[k].forEach(function(x){ parts.push(x[0]); }); });
+  g.incidents.forEach(function(i){
+    parts.push(i.th, i.uri || '', i.user || '');
+    i.ev.forEach(function(e){ parts.push(e.m, e.lf); if (e.s && D.stacks[e.s]) parts.push(D.stacks[e.s]); });
+  });
+  g._blob = parts.join('\n').toLowerCase();
+  return g._blob;
+}
+function terms() {
+  var q = S.q.trim().toLowerCase(); if (!q) return null;
+  var pos = [], neg = [];
+  q.split(/\s+/).forEach(function(t){ if (t.length > 1 && t[0] === '-') neg.push(t.slice(1)); else if (t) pos.push(t); });
+  return {pos: pos, neg: neg};
+}
+function matchText(text, T) {
+  if (!T) return true;
+  for (var i = 0; i < T.pos.length; i++) if (text.indexOf(T.pos[i]) < 0) return false;
+  for (var j = 0; j < T.neg.length; j++) if (text.indexOf(T.neg[j]) >= 0) return false;
+  return true;
+}
+function inRange(t) { return !S.range || (t >= S.range[0] && t <= S.range[1]); }
+function rangeCount(g) {
+  if (!S.range) return g.count;
+  var a = S.range[0], b = S.range[1], n = 0;
+  for (var i = 0; i < g.hist.length; i++) { var s = TL.t0 + i * TL.step; if (s + TL.step > a && s <= b) n += g.hist[i]; }
+  return n;
+}
+function groupVisible(g, T, opts) {
+  opts = opts || {};
+  if (!opts.noLevel && !S.lvl[g.level]) return false;
+  if (!opts.noCat && S.cats.size && !S.cats.has(g.category)) return false;
+  if (S.tags.size && !g.tags.some(function(t){ return S.tags.has(t); })) return false;
+  if (S.run !== 'all' && !g.runs.some(function(r){ return String(r[0]) === S.run; })) return false;
+  if (S.range && rangeCount(g) === 0) return false;
+  if (T && !matchText(blob(g), T)) return false;
+  return true;
+}
+function visibleGroups(opts) {
+  var T = terms();
+  return G.filter(function(g){ return !muted.has(g.key) && groupVisible(g, T, opts); });
+}
+var SEV = {ERROR: 3, WARN: 2};
+var SORTS = {
+  sev: function(a, b){ return (SEV[b.level] - SEV[a.level]) || (b.count - a.count); },
+  count: function(a, b){ return b.count - a.count; },
+  recent: function(a, b){ return b.last - a.last; },
+  old: function(a, b){ return a.first - b.first; }
+};
+
+/* ------------------------------------------------------------------ synthèse */
+function renderHeader() {
+  var lv = META.levels, nErr = lv.ERROR || 0, nWarn = lv.WARN || 0;
+  var errG = G.filter(function(g){ return g.level === 'ERROR'; }), warnG = G.filter(function(g){ return g.level === 'WARN'; });
+  var incErr = errG.reduce(function(a, g){ return a + g.count; }, 0);
+  var knownWarn = D.noise.filter(function(n){ return n.level === 'WARN'; }).reduce(function(a, n){ return a + n.count; }, 0);
+  $('#subtitle').textContent = META.files.map(function(f){ return f.name; }).join(', ') + ' · ' + fmtFull(META.first) + ' → ' + fmtFull(META.last) +
+    ' · ' + fr(META.lines) + ' lignes → ' + fr(G.length) + ' groupes de problèmes + bruit isolé';
+  var an = META.anonymized, bar = $('#anonbar');
+  if (an) {
+    var names = {secrets: 'secrets', emails: 'e-mails', ips: 'adresses IP', hosts: 'hôtes et domaines', users: 'utilisateurs',
+                 names: 'noms d\'instances/serveurs/projets', urlparams: 'paramètres d\'URL', files: 'noms de fichiers'};
+    bar.hidden = false;
+    bar.replaceChildren(h('b', {text: '🔒 Rapport anonymisé'}), ' le ' + an.at + ' — masqué : ' +
+      an.categories.map(function(c){ return names[c] || c; }).join(', ') + (an.terms ? ' + ' + an.terms + ' terme(s) personnalisé(s)' : '') +
+      '. Les valeurs remplacées sont cohérentes (USER-1, IP-2, HOST-3…) ; l\'anonymisation automatique peut laisser passer des noms écrits en toutes lettres.');
+  }
+  function k(cls, l, v, s){ return h('div', {class: 'kpi ' + cls}, h('div', {class: 'l', text: l}), h('div', {class: 'v', text: v}), h('div', {class: 's', text: s})); }
+  var noiseN = META.noise_events, pct = META.events ? Math.round(100 * noiseN / META.events) : 0;
+  var kp = $('#kpis'); kp.replaceChildren(
+    k('', 'Lignes analysées', fr(META.lines), fr(META.events) + ' évènements'),
+    k('err', 'Erreurs (ERROR)', fr(nErr), fr(incErr) + ' incidents · ' + errG.length + ' groupes'),
+    k('warn', 'Warnings (WARN)', fr(nWarn), warnG.length + ' groupes à examiner · ' + fr(knownWarn) + ' connus (bruit)'),
+    k('', 'Bruit isolé', fr(noiseN), pct + ' % des évènements · ' + fr(D.noise.length) + ' lignes agrégées'),
+    k('', 'Démarrages', String(RUNS.length), RUNS.length ? 'dernier : ' + fmt(RUNS[RUNS.length - 1].start) : 'aucun repéré')
+  );
+}
+
+/* ------------------------------------------------------------------ chronologie */
+var tlGeom = null;
+function drawTimeline() {
+  var box = $('#tl'); box.replaceChildren();
+  var W = Math.max(520, box.clientWidth), padL = 74, padR = 14, laneH = 44, gap = 14, top = 20, axisH = 22;
+  var H = top + laneH * 2 + gap + axisH, nb = TL.err.length, plotW = W - padL - padR, bw = plotW / nb;
+  tlGeom = {W: W, H: H, padL: padL, plotW: plotW, bw: bw, nb: nb, top: top, laneH: laneH, gap: gap};
+  var s = sv('svg', {width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'aria-label': 'Histogramme des erreurs et des warnings dans le temps'});
+  var lanes = [{k: 'err', label: 'Erreurs', color: 'var(--err)', y: top}, {k: 'warn', label: 'Warnings', color: 'var(--warn)', y: top + laneH + gap}];
+  lanes.forEach(function(L){
+    var arr = TL[L.k], max = Math.max(1, Math.max.apply(null, arr));
+    s.append(sv('line', {x1: padL, x2: padL + plotW, y1: L.y + laneH + .5, y2: L.y + laneH + .5, stroke: 'var(--axis)'}));
+    s.append(sv('rect', {x: 0, y: L.y + 3, width: 9, height: 9, rx: 2, fill: L.color}));
+    s.append(sv('text', {x: 14, y: L.y + 12, style: 'fill:var(--ink);font-weight:600'}, L.label));
+    s.append(sv('text', {x: 14, y: L.y + 27}, 'max ' + fr(max) + ' / ' + Math.round(TL.step / 60000) + ' min'));
+    for (var i = 0; i < nb; i++) {
+      var v = arr[i]; if (!v) continue;
+      var hh = Math.max(2, v / max * (laneH - 3));
+      s.append(sv('rect', {x: padL + i * bw + .5, y: L.y + laneH - hh, width: Math.max(1, bw - 1), height: hh, rx: 1, fill: L.color}));
+    }
+  });
+  RUNS.forEach(function(r){
+    var x = padL + (r.start - TL.t0) / (nb * TL.step) * plotW; if (x < padL || x > padL + plotW) return;
+    s.append(sv('line', {x1: x, x2: x, y1: top - 4, y2: top + laneH * 2 + gap, stroke: 'var(--accent)', 'stroke-width': 1.5, 'stroke-dasharray': '3 3'}));
+    var lab = sv('text', {x: x + 3, y: top - 7, style: 'fill:var(--accent-ink);font-weight:600'}, '↻' + r.id);
+    lab.append(sv('title', null, 'Démarrage #' + r.id + ' à ' + fmtFull(r.start)));
+    s.append(lab);
+  });
+  var k = Math.max(1, Math.ceil(84 / bw));
+  for (var i = 0; i < nb; i += k) s.append(sv('text', {x: padL + i * bw, y: H - 6}, fmt(TL.t0 + i * TL.step)));
+  if (S.range) {
+    var x1 = tToX(S.range[0]), x2 = tToX(S.range[1]);
+    s.append(sv('rect', {x: x1, y: top - 2, width: Math.max(2, x2 - x1), height: laneH * 2 + gap + 4, fill: 'var(--accent)', opacity: .14, stroke: 'var(--accent)', 'stroke-width': 1}));
+  }
+  var cross = sv('line', {y1: top - 2, y2: top + laneH * 2 + gap, stroke: 'var(--ink2)', 'stroke-width': 1, visibility: 'hidden'});
+  var drag = sv('rect', {x: padL, y: 0, width: plotW, height: top + laneH * 2 + gap, fill: 'transparent', style: 'cursor:crosshair'});
+  var sel = sv('rect', {y: top - 2, height: laneH * 2 + gap + 4, fill: 'var(--accent)', opacity: .22, visibility: 'hidden'});
+  s.append(cross, sel, drag);
+  var tip = $('#tlTip'), x0 = null;
+  function px(ev){ var r = s.getBoundingClientRect(); return Math.min(padL + plotW, Math.max(padL, ev.clientX - r.left)); }
+  drag.addEventListener('pointerdown', function(ev){ x0 = px(ev); drag.setPointerCapture(ev.pointerId); });
+  drag.addEventListener('pointermove', function(ev){
+    var x = px(ev);
+    if (x0 != null) {
+      var a = Math.min(x0, x), b = Math.max(x0, x);
+      sel.setAttribute('x', a); sel.setAttribute('width', b - a); sel.setAttribute('visibility', 'visible');
+      tip.hidden = true; return;
+    }
+    var i = Math.min(nb - 1, Math.floor((x - padL) / bw)), t = TL.t0 + i * TL.step;
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    tip.replaceChildren(h('b', {text: fmtFull(t) + ' → ' + hms(t + TL.step)}), h('br'),
+      h('span', {class: 'sw', style: 'background:var(--err)'}), 'Erreurs : ' + fr(TL.err[i]), h('br'),
+      h('span', {class: 'sw', style: 'background:var(--warn)'}), 'Warnings : ' + fr(TL.warn[i]));
+    tip.hidden = false;
+    var pr = box.parentElement.getBoundingClientRect(), tw = tip.offsetWidth;
+    var left = ev.clientX - pr.left + 14; if (left + tw > pr.width - 6) left = ev.clientX - pr.left - tw - 14;
+    tip.style.left = left + 'px'; tip.style.top = (ev.clientY - pr.top + 14) + 'px';
+  });
+  drag.addEventListener('pointerleave', function(){ cross.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  drag.addEventListener('pointerup', function(ev){
+    if (x0 == null) return;
+    var x = px(ev), a = Math.min(x0, x), b = Math.max(x0, x); x0 = null;
+    sel.setAttribute('visibility', 'hidden');
+    if (b - a < 4) S.range = null; else S.range = [Math.floor(xToT(a)), Math.ceil(xToT(b))];
+    refresh();
+  });
+  box.append(s);
+}
+function xToT(x){ return TL.t0 + (x - tlGeom.padL) / tlGeom.plotW * tlGeom.nb * TL.step; }
+function tToX(t){ return Math.min(tlGeom.padL + tlGeom.plotW, Math.max(tlGeom.padL, tlGeom.padL + (t - TL.t0) / (tlGeom.nb * TL.step) * tlGeom.plotW)); }
+function renderRange() {
+  var r = $('#rangeInfo'); r.replaceChildren();
+  if (S.range) r.append(h('span', {class: 'chip', text: 'Période : ' + fmtFull(S.range[0]) + ' → ' + fmtFull(S.range[1])}),
+    h('button', {class: 'btn sm', text: '✕ Réinitialiser', onclick: function(){ S.range = null; refresh(); }}));
+}
+
+/* ------------------------------------------------------------------ barre latérale */
+function renderSide() {
+  var side = $('#side'); side.replaceChildren();
+  var qin = h('input', {class: 'search', type: 'search', placeholder: 'Rechercher… (mots, -exclu)', value: S.q, 'aria-label': 'Rechercher', id: 'q'});
+  var tm = null;
+  qin.addEventListener('input', function(){ clearTimeout(tm); tm = setTimeout(function(){ S.q = qin.value; renderView(); renderSideCounts(); }, 160); });
+  side.append(h('h3', null, 'Recherche'), qin);
+
+  side.append(h('h3', null, 'Niveau'));
+  [['ERROR', 'Erreurs'], ['WARN', 'Warnings']].forEach(function(l){
+    var n = G.filter(function(g){ return g.level === l[0] && !muted.has(g.key); }).length;
+    var cb = h('input', {type: 'checkbox'}); cb.checked = S.lvl[l[0]];
+    cb.addEventListener('change', function(){ S.lvl[l[0]] = cb.checked; refresh(true); });
+    side.append(h('label', {class: 'check'}, cb, badge(l[0]), h('span', {class: 'n', style: 'margin-left:auto;color:var(--ink2)', text: n + ' gr.'})));
+  });
+
+  var cats = {};
+  G.forEach(function(g){ if (muted.has(g.key)) return; var c = cats[g.category] || (cats[g.category] = {n: 0, inc: 0, err: 0}); c.n++; c.inc += g.count; if (g.level === 'ERROR') c.err++; });
+  var names = Object.keys(cats).sort(function(a, b){ return (cats[b].err > 0) - (cats[a].err > 0) || cats[b].inc - cats[a].inc; });
+  side.append(h('h3', null, 'Catégories', S.cats.size ? h('button', {text: 'tout afficher', onclick: function(){ S.cats.clear(); refresh(true); }}) : null));
+  names.forEach(function(c){
+    var b = h('button', {class: 'flt', 'aria-pressed': S.cats.has(c) ? 'true' : 'false', 'data-cat': c, title: c},
+      h('span', {class: 't', text: c}), h('span', {class: 'n', text: cats[c].n}));
+    b.addEventListener('click', function(){ if (S.cats.has(c)) S.cats.delete(c); else S.cats.add(c); refresh(true); });
+    side.append(b);
+  });
+
+  var tags = {};
+  G.forEach(function(g){ if (muted.has(g.key)) return; g.tags.forEach(function(t){ tags[t] = (tags[t] || 0) + 1; }); });
+  var tn = Object.keys(tags).sort(function(a, b){ return tags[b] - tags[a]; });
+  if (tn.length) {
+    side.append(h('h3', null, 'Type de cause', S.tags.size ? h('button', {text: 'effacer', onclick: function(){ S.tags.clear(); refresh(true); }}) : null));
+    tn.forEach(function(t){
+      var b = h('button', {class: 'flt', 'aria-pressed': S.tags.has(t) ? 'true' : 'false', title: t}, h('span', {class: 't', text: t}), h('span', {class: 'n', text: tags[t]}));
+      b.addEventListener('click', function(){ if (S.tags.has(t)) S.tags.delete(t); else S.tags.add(t); refresh(true); });
+      side.append(b);
+    });
+  }
+
+  if (RUNS.length) {
+    side.append(h('h3', null, 'Démarrage'));
+    var sel = h('select', {class: 'sel', 'aria-label': 'Filtrer par démarrage'});
+    sel.append(h('option', {value: 'all', text: 'Tous'}), h('option', {value: '0', text: 'Avant le 1er démarrage du fichier'}));
+    RUNS.forEach(function(r){ sel.append(h('option', {value: String(r.id), text: '#' + r.id + ' · ' + fmt(r.start) + (r.secs ? ' (' + dur(r.secs) + ')' : '')})); });
+    sel.value = S.run;
+    sel.addEventListener('change', function(){ S.run = sel.value; refresh(true); });
+    side.append(sel);
+  }
+
+  var mc = G.filter(function(g){ return muted.has(g.key); }).length;
+  var cb2 = h('input', {type: 'checkbox'}); cb2.checked = S.showMuted;
+  cb2.addEventListener('change', function(){ S.showMuted = cb2.checked; renderView(); });
+  side.append(h('h3', null, 'Masqués'), h('label', {class: 'check'}, cb2, 'Afficher les ' + mc + ' groupe(s) marqué(s) comme bruit'));
+  side.append(h('p', {class: 'note', text: APP ? 'Le masquage est mémorisé par l\'application et s\'applique aux prochaines analyses.'
+                                    : 'Le masquage est mémorisé dans ce navigateur et s\'applique aux prochains rapports.'}));
+}
+function renderSideCounts() {}
+
+/* ------------------------------------------------------------------ pile d'appels */
+function stackEl(sid, seen) {
+  var text = D.stacks[sid] || '';
+  if (seen.has(sid)) return h('div', {class: 'stack'}, h('div', {class: 'st-more', text: '(même pile d\'appels que ci-dessus)'}));
+  seen.add(sid);
+  var lines = text.split('\n'), box = h('div', {class: 'stack'}), full = false;
+  function paint() {
+    box.replaceChildren();
+    var frames = 0, hidden = 0;
+    function flush(){ if (hidden) { box.append(h('div', {class: 'st-more', text: '    … ' + hidden + ' ligne(s) de framework masquée(s)'})); hidden = 0; } }
+    lines.forEach(function(ln){
+      var isHead = ln && !/^\s/.test(ln), isApp = /^\s+at (org\.squashtest|jirasync\.org\.squashtest)/.test(ln);
+      if (isHead) { flush(); frames = 0; box.append(h('div', {class: 'st-h', text: ln})); return; }
+      if (full) { box.append(h('div', {class: isApp ? 'st-app' : 'st-fw', text: ln})); return; }
+      if (isApp && frames < 5) { frames++; flush(); box.append(h('div', {class: 'st-app', text: ln})); } else hidden++;
+    });
+    flush();
+    box.append(h('button', {class: 'btn sm', style: 'margin-top:4px', text: full ? 'Réduire la pile' : 'Pile complète (' + lines.length + ' lignes)',
+      onclick: function(){ full = !full; paint(); }}));
+  }
+  paint();
+  return box;
+}
+
+/* ------------------------------------------------------------------ incidents */
+function evLine(e, cls, off, mark) {
+  return h('div', {class: 'ev' + (cls ? ' ' + cls : '')},
+    h('span', {class: 'ln', text: 'L' + e.l, title: 'ligne ' + e.l + ' de ' + META.files[e.f].name}),
+    h('span', {class: 'tm', text: hms(e.t) + '.' + String(e.t % 1000).padStart(3, '0')}, off ? h('span', {class: 'off', text: ' ' + off}) : null),
+    badge(e.lv), h('span', {class: 'ms'}, mark ? h('span', {class: 'pill req', text: mark}) : null, h('span', {class: 'lg', text: e.lg + ' '}), e.m));
+}
+function rel(t, ref) { var d = ref - t; return (d >= 0 ? '−' : '+') + dur(Math.abs(d) / 1000); }
+/* Timeout annoncé dans le message ("20,000 milliseconds timeout") -> instant probable de l'appel */
+function timeoutHint(inc) {
+  var txt = inc.ev.map(function(e){ return e.m + '\n' + ((e.s && D.stacks[e.s]) ? D.stacks[e.s].split('\n').filter(function(l){ return l && !/^\s/.test(l); }).join('\n') : ''); }).join('\n');
+  if (!/time(d)?[ -]?out/i.test(txt)) return null;
+  var m = /(\d[\d.,\s]*\d|\d)\s*(milliseconds?|millis|ms|seconds?|secs?|s)\b/i.exec(txt); if (!m) return null;
+  var v = parseFloat(m[1].replace(/[,\s]/g, '')); if (!isFinite(v)) return null;
+  var sec = /^m/i.test(m[2]) ? v / 1000 : v;
+  return sec > 0 && sec < 86400 ? sec : null;
+}
+function reqInfo(inc) {
+  if (!inc.req) return null;
+  var el = Math.max(0, inc.t - inc.req.t) / 1000;
+  return {el: el, txt: dur(el) + (inc.req.older ? ' ou plus' : '')};
+}
+function incText(inc) {
+  var out = [], ri = reqInfo(inc), th = timeoutHint(inc);
+  if (ri) out.push('# requête ' + (inc.uri || '') + ' : première trace ' + fmtMs(inc.req.t) + ' (L' + inc.req.l + '), soit ' + ri.txt + ' avant l\'erreur');
+  if (th) out.push('# timeout annoncé : ' + dur(th) + ' -> appel émis vers ' + fmtMs(inc.t - th * 1000));
+  inc.before.slice(-12).forEach(function(c){ out.push('# historique du thread ' + fmtMs(c.t) + ' (' + rel(c.t, inc.t) + ') ' + c.lv + ' ' + c.lg + ': ' + c.m); });
+  var seen = {};
+  inc.ev.forEach(function(e){
+    out.push('[' + fmtMs(e.t) + '] ' + e.lv + ' [' + e.th + '] ' + e.lf + ': ' + e.m + '   (' + fileTag(e.f) + 'L' + e.l + ')');
+    if (e.s && !seen[e.s]) { seen[e.s] = 1; out.push(D.stacks[e.s]); }
+  });
+  inc.after.forEach(function(c){ out.push('# contexte  ' + fmtMs(c.t) + ' ' + c.lv + ' ' + c.lg + ': ' + c.m); });
+  return out.join('\n');
+}
+/* Historique du thread : les derniers évènements avant l'erreur, avec "Remonter plus loin" */
+function histBlock(inc, parent) {
+  var hist = inc.before; if (!hist.length) return;
+  var box = h('div'), all = false, N = 6;
+  function paint() {
+    box.replaceChildren();
+    var from = all ? 0 : Math.max(0, hist.length - N);
+    box.append(h('div', {class: 'sep', text: 'Historique du thread avant l\'erreur · remonte à ' + rel(hist[0].t, inc.t) + ' (' + hist.length + ' évènements)'}));
+    if (from > 0) box.append(h('button', {class: 'btn sm', style: 'margin:2px 0 4px', text: 'Remonter plus loin (+' + from + ' évènements)', onclick: function(){ all = true; paint(); }}));
+    for (var i = from; i < hist.length; i++) {
+      var c = hist[i], isStart = inc.req && c.l === inc.req.l && c.f === inc.req.f;
+      box.append(evLine(c, 'ctx', rel(c.t, inc.t), isStart ? '▶ 1re trace de la requête' : null));
+    }
+    if (all && hist.length > N) box.append(h('button', {class: 'btn sm', style: 'margin:4px 0', text: 'Réduire', onclick: function(){ all = false; paint(); }}));
+  }
+  paint(); parent.append(box);
+}
+function incBody(g, inc) {
+  var b = h('div', {class: 'inc-b'}), seen = new Set(), ri = reqInfo(inc), th = timeoutHint(inc);
+  if (ri) b.append(h('div', {class: 'reqline'}, '▶ Requête ', h('b', {text: inc.uri || ''}), ' : première trace à ', h('b', {text: fmtMs(inc.req.t)}),
+    ' (L' + inc.req.l + ') — ', h('b', {text: ri.txt}), ' avant l\'erreur', inc.req.older ? ' (l\'historique conservé ne remonte pas plus loin ; option --history)' : ''));
+  if (th) b.append(h('div', {class: 'reqline'}, '⏱ Timeout annoncé : ', h('b', {text: dur(th)}), ' → appel émis vers ', h('b', {text: fmtMs(inc.t - Math.round(th * 1000))}), ' (heure de l\'erreur − timeout)'));
+  histBlock(inc, b);
+  b.append(h('div', {class: 'sep', text: inc.ev.length > 1 || inc.n > 1 ? 'Chaîne d\'erreurs (' + inc.n + ' lignes, thread ' + inc.th + ')' : 'Évènement (thread ' + inc.th + ')'}));
+  inc.ev.forEach(function(e){ b.append(evLine(e)); if (e.s) b.append(stackEl(e.s, seen)); });
+  if (inc.n > inc.ev.length) b.append(h('div', {class: 'note', text: '… ' + (inc.n - inc.ev.length) + ' évènement(s) supplémentaire(s) de la chaîne non affiché(s)'}));
+  if (inc.after.length) b.append(h('div', {class: 'sep', text: 'Contexte après (même thread)'}));
+  inc.after.forEach(function(c){ b.append(evLine({l: c.l, f: c.f, t: c.t, lv: c.lv, lg: c.lg, m: c.m}, 'ctx')); });
+  b.append(h('div', {class: 'acts'}, h('button', {class: 'btn sm', text: 'Copier cet incident', onclick: function(ev){ copyText(incText(inc), ev.currentTarget); }})));
+  return b;
+}
+function incEl(g, inc) {
+  var key = g.id + ':' + inc.id, wrap = h('div', {class: 'inc'}), body = null;
+  var caret = h('span', {class: 'caret', text: '▸'});
+  var head = h('div', {class: 'inc-h', tabindex: 0, role: 'button', 'aria-expanded': 'false'}, caret,
+    h('span', {class: 't', text: fmtFull(inc.t) + '.' + String(inc.t % 1000).padStart(3, '0')}), badge(inc.lv),
+    h('span', {class: 'pill', text: inc.th}),
+    inc.run ? h('span', {class: 'pill boot', text: (inc.ph === 'boot' ? 'démarrage ' : 'run ') + '#' + inc.run}) : null,
+    inc.n > 1 ? h('span', {class: 'pill', text: inc.n + ' lignes'}) : null,
+    reqInfo(inc) ? h('span', {class: 'pill req', text: '⏱ ' + reqInfo(inc).txt + ' depuis la requête', title: 'Première trace de la requête à ' + fmtMs(inc.req.t) + ' (ligne ' + inc.req.l + ')'}) : null,
+    inc.uri ? h('span', {class: 'u', text: inc.uri, title: inc.uri}) : null,
+    inc.user ? h('span', {class: 'pill', text: '👤 ' + inc.user}) : null,
+    h('span', {class: 'pill', style: 'margin-left:auto', text: fileTag(inc.ev[0].f) + 'L' + inc.ev[0].l}));
+  function toggle() {
+    if (body) { body.remove(); body = null; S.openInc.delete(key); caret.textContent = '▸'; head.setAttribute('aria-expanded', 'false'); }
+    else { body = incBody(g, inc); wrap.append(body); S.openInc.add(key); caret.textContent = '▾'; head.setAttribute('aria-expanded', 'true'); }
+  }
+  head.addEventListener('click', toggle);
+  head.addEventListener('keydown', function(ev){ if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
+  wrap.append(head);
+  if (S.openInc.has(key)) toggle();
+  return wrap;
+}
+
+/* ------------------------------------------------------------------ groupes */
+function spark(g) {
+  var n = g.hist.length, max = Math.max(1, Math.max.apply(null, g.hist)), W = 112, H = 22, bw = W / n;
+  var s = sv('svg', {class: 'spark', width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Répartition dans le temps'});
+  s.append(sv('line', {x1: 0, x2: W, y1: H - .5, y2: H - .5, stroke: 'var(--axis)'}));
+  var col = g.level === 'ERROR' ? 'var(--err)' : 'var(--warn)';
+  for (var i = 0; i < n; i++) {
+    var v = g.hist[i]; if (!v) continue;
+    var inR = !S.range || (TL.t0 + (i + 1) * TL.step > S.range[0] && TL.t0 + i * TL.step <= S.range[1]);
+    var hh = Math.max(2, v / max * (H - 2));
+    s.append(sv('rect', {x: i * bw, y: H - 1 - hh, width: Math.max(1, bw - .5), height: hh, fill: col, opacity: inR ? 1 : .22}));
+  }
+  return s;
+}
+function pills(list, fmtF) { return list.map(function(x){ return h('span', {class: 'pill', text: (fmtF ? fmtF(x[0]) : x[0]) + (x[1] > 1 ? ' ×' + x[1] : '')}); }); }
+function ul(items) { return h('ul', null, items.map(function(x){ return h('li', null, h('span', {class: 'x', text: '×' + x[1]}), h('span', {class: 'm wrap', text: x[0], title: x[0]})); })); }
+
+function groupMd(g) {
+  var L = ['### [' + g.level + ' ×' + g.count + '] ' + g.title, '',
+    '- Catégorie : ' + g.category + (g.tags.length ? ' (' + g.tags.join(', ') + ')' : ''),
+    '- Première / dernière occurrence : ' + fmtFull(g.first) + ' / ' + fmtFull(g.last),
+    '- Occurrences : ' + g.count + ' incident(s), ' + g.events + ' ligne(s) de log'];
+  if (g.periodic) L.push('- Périodique : toutes les ~' + g.periodic.every_s + ' s');
+  if (g.threads.length) L.push('- Threads : ' + g.threads.map(function(t){ return t[0]; }).join(', '));
+  if (g.uris.length) L.push('- Requêtes : ' + g.uris.map(function(t){ return t[0]; }).join(', '));
+  if (g.chain.length) L.push('- Exceptions : ' + g.chain.join(' ← '));
+  if (g.incidents.length) L.push('', 'Premier incident :', '```', incText(g.incidents[0]).split('\n').slice(0, 60).join('\n'), '```');
+  return L.join('\n');
+}
+
+function groupCard(g) {
+  var open = S.open.has(g.id), card = h('div', {class: 'grp ' + (g.level === 'ERROR' ? 'err' : 'warn') + (open ? ' open' : ''), id: g.id}), body = null;
+  var rc = rangeCount(g);
+  var meta = h('div', {class: 'grp-meta'},
+    h('span', {text: fmt(g.first) + (g.last !== g.first ? ' → ' + fmt(g.last) : '')}),
+    g.events > g.count ? h('span', {text: g.events + ' lignes'}) : null,
+    g.periodic ? h('span', {class: 'pill per', text: '⟳ toutes les ~' + dur(g.periodic.every_s), title: 'Se répète à intervalle régulier : probablement une tâche planifiée qui échoue en boucle'}) : null,
+    g.boot ? h('span', {class: 'pill boot', text: g.boot === g.count ? 'au démarrage' : g.boot + ' au démarrage'}) : null,
+    g.tags.map(function(t){ return h('span', {class: 'pill tag', text: t}); }));
+  var head = h('div', {class: 'grp-h', tabindex: 0, role: 'button', 'aria-expanded': open ? 'true' : 'false'},
+    badge(g.level), h('div', {class: 'title', text: g.title, title: g.title}), meta,
+    h('div', {class: 'right'}, spark(g),
+      h('div', {class: 'cnt', text: fr(S.range ? rc : g.count)}, h('small', {text: S.range ? 'sur la période' : g.count > 1 ? 'occurrences' : 'occurrence'}))));
+  function build() {
+    var b = h('div', {class: 'grp-b'}), kv = h('dl', {class: 'kv'});
+    function row(l, c) { if (c && (!Array.isArray(c) || c.length)) { kv.append(h('dt', {text: l}), h('dd', null, c)); } }
+    if (g.chain.length) row('Chaîne d\'exceptions', h('div', {class: 'm', style: 'font-family:var(--mono);font-size:12px;overflow-wrap:anywhere'}, g.chain.map(function(c, i){ return h('div', null, (i ? '↳ causé par ' : '') + c); })));
+    if (g.frames.length) row('Dans le code', ul(g.frames));
+    if (g.where.length) row('Se manifeste par', ul(g.where.map(function(w){ return [w[2], w[1]]; })));
+    if (g.req) {
+      var a = g.req[0] / 1000, z = g.req[1] / 1000;
+      row('Délai requête → erreur', (a === z || dur(a) === dur(z) ? dur(a) : dur(a) + ' à ' + dur(z)) + ' (sur ' + g.req[2] + ' incident' + (g.req[2] > 1 ? 's' : '') + ' où la requête est identifiée). Un délai constant évoque un timeout.');
+    }
+    row('Threads', h('span', {style: 'display:flex;gap:6px;flex-wrap:wrap'}, pills(g.threads)));
+    row('Requêtes (URI)', g.uris.length ? ul(g.uris) : null);
+    row('Utilisateurs', g.users.length ? h('span', {style: 'display:flex;gap:6px;flex-wrap:wrap'}, pills(g.users)) : null);
+    row('Clients (IP)', g.clients.length ? h('span', {style: 'display:flex;gap:6px;flex-wrap:wrap'}, pills(g.clients)) : null);
+    row('Démarrages', h('span', {style: 'display:flex;gap:6px;flex-wrap:wrap'}, pills(g.runs, function(r){ return r ? 'run #' + r : 'avant 1er démarrage'; })));
+    b.append(kv);
+    b.append(h('div', {class: 'acts'},
+      h('button', {class: 'btn sm', text: 'Copier le résumé (Markdown)', onclick: function(ev){ copyText(groupMd(g), ev.currentTarget); }}),
+      h('button', {class: 'btn sm', text: 'Marquer comme bruit', title: 'Déplace ce groupe dans l\'onglet Bruit (mémorisé pour les prochaines analyses)',
+        onclick: function(){ muted.add(g.key); saveMuted(); refresh(true); }})));
+    var T = terms(), incs = g.incidents.filter(function(i){ return inRange(i.t) || inRange(i.t2); });
+    var shown = incs.length;
+    if (shown) {
+      b.append(h('div', {class: 'sep', text: 'Occurrences détaillées (' + shown + ')'}));
+      incs.forEach(function(i){ b.append(incEl(g, i)); });
+    }
+    if (g.omitted > 0) b.append(h('div', {class: 'note', text: g.omitted + ' autre(s) occurrence(s) non détaillée(s) : seules les premières et les dernières sont conservées (option --max-incidents pour en garder plus).'}));
+    return b;
+  }
+  function toggle() {
+    if (body) { body.remove(); body = null; S.open.delete(g.id); card.classList.remove('open'); head.setAttribute('aria-expanded', 'false'); }
+    else { body = build(); card.append(body); S.open.add(g.id); card.classList.add('open'); head.setAttribute('aria-expanded', 'true'); }
+  }
+  head.addEventListener('click', toggle);
+  head.addEventListener('keydown', function(ev){ if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
+  card.append(head);
+  if (open) { body = build(); card.append(body); }
+  return card;
+}
+
+/* ------------------------------------------------------------------ onglet Problèmes */
+var catOpen = {};
+function viewProblems(root) {
+  var vis = visibleGroups().sort(SORTS[S.sort]);
+  var total = vis.reduce(function(a, g){ return a + (S.range ? rangeCount(g) : g.count); }, 0);
+  if (!vis.length) {
+    root.append(h('div', {class: 'empty'}, h('p', {text: G.length ? 'Aucun groupe ne correspond aux filtres.' : 'Aucune erreur ni warning hors bruit dans ce fichier. 🎉'}),
+      G.length ? h('button', {class: 'btn', text: 'Réinitialiser les filtres', onclick: resetFilters}) : null));
+    return;
+  }
+  var by = {};
+  vis.forEach(function(g){ (by[g.category] || (by[g.category] = [])).push(g); });
+  var names = Object.keys(by).sort(function(a, b){
+    var ea = by[a].some(function(g){ return g.level === 'ERROR'; }), eb = by[b].some(function(g){ return g.level === 'ERROR'; });
+    return (eb - ea) || (by[b].length - by[a].length);
+  });
+  root.append(h('p', {class: 'note', text: vis.length + ' groupe(s) · ' + fr(total) + ' occurrence(s) · cliquez sur un groupe pour voir les incidents, le contexte et les piles d\'appels.'}));
+  names.forEach(function(c){
+    var gs = by[c], occ = gs.reduce(function(a, g){ return a + (S.range ? rangeCount(g) : g.count); }, 0);
+    var d = h('details', {class: 'cat'}); d.open = catOpen[c] !== false;
+    d.addEventListener('toggle', function(){ catOpen[c] = d.open; });
+    d.append(h('summary', null, h('span', {text: c}), h('span', {class: 'cs', text: gs.length + ' groupe(s) · ' + fr(occ) + ' occurrence(s)'})));
+    gs.forEach(function(g){ d.append(groupCard(g)); });
+    root.append(d);
+  });
+}
+
+/* ------------------------------------------------------------------ onglet Bruit */
+function viewNoise(root) {
+  var T = terms();
+  var rows = D.noise.filter(function(n){ return !T || matchText((n.logger + ' ' + n.lf + ' ' + n.tpl + ' ' + n.sample + ' ' + n.samples.map(function(s){ return s[0]; }).join(' ')).toLowerCase(), T); });
+  var mutedG = G.filter(function(g){ return muted.has(g.key) && (!T || matchText(blob(g), T)); });
+  var total = rows.reduce(function(a, n){ return a + n.count; }, 0);
+  root.append(h('p', {class: 'note', text: fr(total) + ' évènements de bruit en ' + rows.length + ' lignes agrégées (INFO/DEBUG, warnings connus, groupes que vous avez masqués). Ils ne sont jamais mélangés aux erreurs.'}));
+  if (mutedG.length) {
+    root.append(h('h2', {class: 'sec', text: 'Groupes que vous avez marqués comme bruit (' + mutedG.length + ')'}));
+    var t = h('table', {class: 'nz'}, h('tbody'));
+    mutedG.forEach(function(g){
+      t.tBodies[0].append(h('tr', null, h('td', {class: 'num', text: fr(g.count)}), h('td', null, badge(g.level)), h('td', {class: 'msg', text: g.title}),
+        h('td', null, h('button', {class: 'btn sm', text: 'Ne plus masquer', onclick: function(){ muted.delete(g.key); saveMuted(); refresh(true); }}))));
+    });
+    root.append(wrapT(t));
+  }
+  function sect(title, list) {
+    if (!list.length) return;
+    root.append(h('h2', {class: 'sec', text: title + ' (' + fr(list.reduce(function(a, n){ return a + n.count; }, 0)) + ')'}));
+    var tb = h('tbody'), cap = S.noiseAll ? list.length : 150;
+    list.slice(0, cap).forEach(function(n){ noiseRow(tb, n); });
+    root.append(wrapT(h('table', {class: 'nz'}, h('thead', null, h('tr', null, h('th', {text: 'Nombre'}), h('th', {text: 'Niveau'}), h('th', {text: 'Logger'}), h('th', {text: 'Message'}), h('th', {text: 'Rythme'}), h('th', {text: 'Période'}))), tb)));
+    if (list.length > cap) root.append(h('p', null, h('button', {class: 'btn sm', text: 'Afficher les ' + (list.length - cap) + ' lignes restantes', onclick: function(){ S.noiseAll = true; renderView(); }})));
+  }
+  sect('Démarrage de l\'application', rows.filter(function(n){ return n.boot >= .8; }));
+  sect('Tâches périodiques', rows.filter(function(n){ return n.boot < .8 && n.periodic; }));
+  sect('Autres évènements', rows.filter(function(n){ return n.boot < .8 && !n.periodic; }));
+}
+function wrapT(t) { return h('div', {class: 'tw'}, t); }
+function noiseRow(tb, n) {
+  var det = null, tr = h('tr', {class: 'r', tabindex: 0}, h('td', {class: 'num', text: fr(n.count)}), h('td', null, badge(n.level)),
+    h('td', {class: 'lg', text: n.logger, title: n.lf}), h('td', {class: 'msg', text: n.variants > 1 ? n.tpl : n.sample}),
+    h('td', {class: 'num', text: n.periodic ? '⟳ ' + dur(n.periodic.every_s) : ''}),
+    h('td', {class: 'num', text: fmt(n.first) + (n.last !== n.first ? ' → ' + fmt(n.last) : '')}));
+  function toggle() {
+    if (det) { det.remove(); det = null; return; }
+    var c = h('td', {colspan: 6});
+    if (n.reason) c.append(h('div', {class: 'note', text: 'Classé comme bruit : ' + n.reason}));
+    c.append(h('div', {class: 'note', text: 'Logger : ' + n.lf + ' · première occurrence ligne ' + n.line + (n.threads.length ? ' · threads : ' + n.threads.map(function(t){ return t[0] + ' ×' + t[1]; }).join(', ') : '')}));
+    if (n.samples.length) c.append(h('ul', {style: 'margin:4px 0;padding-left:18px'}, n.samples.map(function(s){ return h('li', {style: 'font-family:var(--mono);font-size:12px;overflow-wrap:anywhere'}, '×' + s[1] + '  ' + s[0]); })));
+    else c.append(h('div', {style: 'font-family:var(--mono);font-size:12px;overflow-wrap:anywhere'}, n.sample));
+    det = h('tr', {class: 'det'}, c); tr.after(det);
+  }
+  tr.addEventListener('click', toggle);
+  tr.addEventListener('keydown', function(ev){ if (ev.key === 'Enter') toggle(); });
+  tb.append(tr);
+}
+
+/* ------------------------------------------------------------------ onglet Démarrages & évènements notables */
+function viewRuns(root) {
+  root.append(h('h2', {class: 'sec', text: 'Démarrages de l\'application'}));
+  if (!RUNS.length) root.append(h('p', {class: 'note', text: 'Aucun démarrage repéré dans ce fichier (marqueurs configurables dans rules.default.json → "markers").'}));
+  else {
+    var cnt = {};
+    G.forEach(function(g){ g.runs.forEach(function(r){ var o = cnt[r[0]] || (cnt[r[0]] = {e: 0, w: 0}); if (g.level === 'ERROR') o.e += r[1]; else o.w += r[1]; }); });
+    var tb = h('tbody');
+    function runRow(label, start, end, r) {
+      var c = cnt[r ? r.id : 0] || {e: 0, w: 0};
+      tb.append(h('tr', {class: 'r', onclick: function(){ S.run = String(r ? r.id : 0); S.tab = 'problems'; refresh(true); }},
+        h('td', {text: label}), h('td', {class: 'num', text: start != null ? fmtFull(start) : '—'}),
+        h('td', {class: 'num', text: r && r.secs ? dur(r.secs) : '—'}), h('td', {text: r && r.java ? r.java : ''}), h('td', {class: 'msg', text: r && r.profiles ? r.profiles : ''}),
+        h('td', {class: 'num', text: fr(c.e)}), h('td', {class: 'num', text: fr(c.w)})));
+    }
+    runRow('Avant le 1er démarrage du fichier', META.first, null, null);
+    RUNS.forEach(function(r){ runRow('#' + r.id, r.start, null, r); });
+    root.append(wrapT(h('table', {class: 'nz'}, h('thead', null, h('tr', null, ['Run', 'Début', 'Démarrage en', 'Java', 'Profils', 'Erreurs', 'Warnings'].map(function(x){ return h('th', {text: x}); }))), tb)));
+    root.append(h('p', {class: 'note', text: 'Cliquez sur une ligne pour ne voir que les problèmes de ce démarrage.'}));
+  }
+  root.append(h('h2', {class: 'sec', text: 'Évènements notables (INFO utiles au diagnostic)'}));
+  var nt = D.notable.filter(function(x){ return inRange(x.t); });
+  if (!nt.length) root.append(h('p', {class: 'note', text: 'Aucun évènement notable' + (S.range ? ' sur cette période.' : '.')}));
+  else {
+    var tb2 = h('tbody');
+    nt.forEach(function(x){ tb2.append(h('tr', null, h('td', {class: 'num', text: fmtFull(x.t)}), h('td', {text: x.label}), h('td', {class: 'lg', text: x.lg}), h('td', {class: 'msg', text: x.m}), h('td', {class: 'num', text: fileTag(x.f) + 'L' + x.l}))); });
+    root.append(wrapT(h('table', {class: 'nz'}, h('thead', null, h('tr', null, ['Heure', 'Type', 'Logger', 'Message', 'Ligne'].map(function(x){ return h('th', {text: x}); }))), tb2)));
+  }
+}
+
+/* ------------------------------------------------------------------ vue */
+function resetFilters() {
+  S.q = ''; S.lvl = {ERROR: true, WARN: true}; S.cats.clear(); S.tags.clear(); S.run = 'all'; S.range = null; refresh(true);
+}
+function renderTabs() {
+  var tabs = $('#tabs'); tabs.replaceChildren();
+  var nP = visibleGroups().length;
+  [['problems', 'Problèmes', nP], ['noise', 'Bruit', D.noise.length + muted.size], ['runs', 'Démarrages & évènements', RUNS.length]].forEach(function(t){
+    tabs.append(h('button', {class: 'tab', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false', onclick: function(){ S.tab = t[0]; renderTabs(); renderView(); }},
+      t[1], h('span', {class: 'n', text: t[2]})));
+  });
+  if (S.tab === 'problems') {
+    var sel = h('select', {class: 'sel', style: 'width:auto', 'aria-label': 'Tri'});
+    [['sev', 'Gravité puis fréquence'], ['count', 'Plus fréquents'], ['recent', 'Plus récents'], ['old', 'Plus anciens']].forEach(function(o){ sel.append(h('option', {value: o[0], text: o[1]})); });
+    sel.value = S.sort; sel.addEventListener('change', function(){ S.sort = sel.value; renderView(); });
+    tabs.append(h('div', {class: 'tools'}, h('label', null, 'Trier : '), sel,
+      h('button', {class: 'btn sm', text: 'Tout déplier', onclick: function(){ visibleGroups().forEach(function(g){ S.open.add(g.id); }); renderView(); }}),
+      h('button', {class: 'btn sm', text: 'Tout replier', onclick: function(){ S.open.clear(); S.openInc.clear(); renderView(); }})));
+  }
+}
+function renderView() {
+  var v = $('#view'); v.replaceChildren();
+  if (S.tab === 'problems') viewProblems(v); else if (S.tab === 'noise') viewNoise(v); else viewRuns(v);
+}
+function refresh(side) {
+  if (side) renderSide();
+  renderRange(); drawTimeline(); renderTabs(); renderView();
+}
+
+renderHeader(); renderSide(); renderRange(); drawTimeline(); renderTabs(); renderView();
+var rz = null;
+window.addEventListener('resize', function(){ clearTimeout(rz); rz = setTimeout(drawTimeline, 120); });
+document.addEventListener('keydown', function(ev){
+  if (ev.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { ev.preventDefault(); var q = $('#q'); if (q) q.focus(); }
+});
+})();
+</script>
+</body>
+</html>

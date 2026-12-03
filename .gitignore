@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Secrets (ne jamais versionner)
+*.env
+.env*
+github_token*
+
+# Logs clients et rapports générés (données sensibles / volumineuses)
+*.log
+*.log.gz
+*.splice.html
+*.anonymise.splice.html
+
+# Données locales de l'application
+.logsplicer/
+uploads/
+
+# Divers
+.claude/
+.DS_Store
+Thumbs.db
