@@ -46,6 +46,7 @@ class Params:
 MAX_TRACK = 20                  # mots-clés à suivre
 TRACK_KEEP = 200                # occurrences conservées par mot-clé : les 200 premières et les 200 dernières
 NOISE_OCC = 20                  # un message de bruit d'au plus 20 occurrences garde la date de chacune
+BURST_GAP_MS = 30000            # silence au-delà duquel deux traces d'un thread ne sont plus la même salve d'activité
 
 
 def parse_track(items) -> List[str]:
@@ -70,6 +71,29 @@ def parse_track(items) -> List[str]:
         out.append(s)
     if len(out) > MAX_TRACK:
         raise ValueError(f"Trop de mots-clés à suivre ({MAX_TRACK} au maximum).")
+    return out
+
+
+TRACK_DETAIL_LINES = 6          # lignes de continuation gardées par évènement suivi
+_DETAIL_STOP = re.compile(r"^[\W_]*(body|payload|content|data|request[ _-]?body|response[ _-]?body)\b\s*[:=]", re.I)
+_DETAIL_STACK = re.compile(r"^(at |caused by\b|suppressed\b|\.\.\. ?\d+|\.\.\.\s*\[)", re.I)
+_DETAIL_SECRET = re.compile(
+    r"(?i)\b(authorization|x-api-key|api[-_ ]?key|set-cookie|cookie|[\w-]*token|[\w-]*secret|password)\b"
+    r"(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^,;\]\s\"']+")
+
+
+def _track_detail(ev) -> List[str]:
+    """Lignes qui suivent un évènement suivi et décrivent l'appel (méthode, URL, en-têtes d'une requête HTTP…).
+    On s'arrête avant un corps de requête ou de réponse (données métier du client, que l'anonymiseur ne peut pas
+    nettoyer), une ligne vide ou une pile d'appels. Les valeurs d'en-têtes secrets sont masquées dans tous les cas."""
+    out: List[str] = []
+    for ln in ev.cont or ():
+        s = ln.strip()
+        if not s or _DETAIL_STOP.match(s) or _DETAIL_STACK.match(s):
+            break
+        out.append(_DETAIL_SECRET.sub(r"\1\2***", s.lstrip("-* \t"))[:200])
+        if len(out) >= TRACK_DETAIL_LINES:
+            break
     return out
 
 
@@ -302,7 +326,7 @@ class Incident:
 class Group:
     __slots__ = ("key", "title", "level", "category", "tags", "count", "events", "first", "last", "where",
                  "where_sample", "threads", "uris", "users", "clients", "runs", "boot", "minutes", "ts",
-                 "head", "tail", "frames", "chain", "kind", "req_n", "req_min", "req_max")
+                 "head", "tail", "frames", "chain", "kind", "req_n", "req_min", "req_max", "req_wide")
 
     def __init__(self, key, title, kind):
         self.key, self.title, self.kind = key, title, kind
@@ -328,7 +352,8 @@ class Group:
         self.frames = collections.Counter()
         self.chain: List[str] = []
         self.req_n = 0                      # incidents dont la requête d'origine est identifiée
-        self.req_min = self.req_max = None  # délai (ms) entre la 1re trace de la requête et l'erreur
+        self.req_min = self.req_max = None  # délai (ms) entre le début de la dernière salve de la requête et l'erreur
+        self.req_wide = None                # délai (ms) le plus long jusqu'à une trace plus ancienne du même uri/session
 
 
 class NoiseGroup:
@@ -521,13 +546,19 @@ class Analyzer:
 
     def _check_track(self, ev: Event) -> None:
         """Mots-clés à suivre : tout évènement (quel que soit son niveau) dont le logger, le message ou le contexte MDC
-        contient un mot-clé est conservé (première ligne seulement), avec son thread, pour dater et chronométrer."""
+        contient un mot-clé est conservé (première ligne, plus les quelques lignes d'en-tête qui la suivent), avec son
+        thread, pour dater et chronométrer."""
         text = f"{ev.logger} {ev.msg} {ev.mdc}"
+        detail = None
         for t in self.track:
             if t["rx"].search(text):
                 t["count"] += 1
                 d = {"t": ev.ts, "l": ev.line, "f": ev.file, "lv": ev.level, "lg": _short(ev.logger),
                      "m": ev.msg[:600], "x": ev.mdc[:160], "run": self.run_id, "th": ev.thread}
+                if detail is None:
+                    detail = _track_detail(ev)
+                if detail:
+                    d["c"] = detail
                 if len(t["head"]) < TRACK_KEEP:
                     t["head"].append(d)
                 else:
@@ -561,13 +592,20 @@ class Analyzer:
         return [c for c in dq if c[0] >= lim]
 
     def _request_start(self, inc: Incident, mdc: dict):
-        """Première trace connue de la requête HTTP qui a déclenché l'incident : on remonte l'historique du thread
-        tant que le MDC (uri + session) est celui de l'incident. Renvoie (entrée de contexte, 'peut-être plus ancien')."""
+        """Début de la requête HTTP qui a déclenché l'incident, d'après l'historique du thread.
+
+        Un même thread enchaîne souvent plusieurs requêtes avec le même MDC (même uri, même session : l'utilisateur
+        relance la même action). On prend donc le début de la DERNIÈRE salve d'activité (pas de silence de plus de
+        BURST_GAP_MS entre deux traces consécutives) : le silence entre l'émission d'un appel et son erreur n'est pas
+        compté, c'est justement ce qu'on mesure. Si le même uri/session se retrouve plus haut dans l'historique, on
+        le renvoie en plus (wide), pour que le lecteur voie l'écart.
+        Renvoie (entrée de contexte, 'peut-être plus ancien', entrée plus ancienne ou None)."""
         uri = mdc.get("uri")
         if not uri or not inc.before:
             return None
         sess = mdc.get("session")
-        best = None
+        best = wide = None
+        burst = True
         later_ts = None
         for c in reversed(inc.before):
             if later_ts is not None and later_ts - c[0] > 600000:      # trou de plus de 10 min : autre requête
@@ -575,13 +613,22 @@ class Analyzer:
             if c[6]:
                 m = dict(_MDC.findall(c[6]))
                 if m.get("uri") == uri and (not sess or not m.get("session") or m["session"] == sess):
-                    best = c
+                    if c[3] == "ERROR":
+                        # erreur précédente de la même requête (cascade : exception, puis celle qui l'enrobe) : ce
+                        # n'est ni un début d'activité, ni une coupure
+                        continue
+                    wide = c
+                    if burst and (later_ts is None or later_ts - c[0] <= BURST_GAP_MS):
+                        best = c
+                    else:
+                        burst = False
                 else:
                     break
             later_ts = c[0]
         if best is None:
             return None
-        return best, (best is inc.before[0] and len(inc.before) >= self.p.history_n)
+        return (best, (best is inc.before[0] and len(inc.before) >= self.p.history_n),
+                wide if wide is not best else None)
 
     # ----------------------------------------------------------------- incidents
     def _flush_due(self, ts: int) -> None:
@@ -650,6 +697,9 @@ class Analyzer:
             g.req_n += 1
             g.req_min = el if g.req_min is None else min(g.req_min, el)
             g.req_max = el if g.req_max is None else max(g.req_max, el)
+            if req[2] is not None:
+                wd = max(0, inc.first_ts - req[2][0])
+                g.req_wide = wd if g.req_wide is None else max(g.req_wide, wd)
         for si in infos:
             if si is not None and si.top_frame:
                 g.frames[si.top_frame] += 1
@@ -687,7 +737,9 @@ class Analyzer:
                 "ph": inc.phase, "th": inc.thread, "uri": mdc.get("uri"), "user": mdc.get("user"),
                 "client": mdc.get("client"), "n": len(inc.events) + inc.dropped, "ev": events,
                 "before": [cx(c) for c in inc.before], "after": [cx(c) for c in inc.after],
-                "req": ({"t": req[0][0], "l": req[0][1], "f": req[0][2], "older": req[1]} if req else None)}
+                "req": (dict({"t": req[0][0], "l": req[0][1], "f": req[0][2], "older": req[1]},
+                             **({"t0": req[2][0], "l0": req[2][1], "f0": req[2][2]} if req[2] is not None else {}))
+                        if req else None)}
 
     def _category(self, evs, cause_str: str, stack_text: str) -> str:
         generic = None
@@ -770,7 +822,8 @@ class Analyzer:
                 "threads": g.threads.most_common(5), "uris": g.uris.most_common(5), "users": g.users.most_common(5),
                 "clients": g.clients.most_common(5), "runs": sorted(g.runs.items()), "boot": g.boot,
                 "frames": g.frames.most_common(3), "chain": g.chain,
-                "req": [g.req_min, g.req_max, g.req_n] if g.req_n else None,
+                "req": ([g.req_min, g.req_max, g.req_n] + ([g.req_wide] if g.req_wide is not None else []))
+                       if g.req_n else None,
                 "incidents": inc, "omitted": g.count - len(inc),
             })
 

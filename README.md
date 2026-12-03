@@ -99,8 +99,12 @@ Les numéros `L1234` renvoient à la ligne du fichier d'origine (`grep`/éditeur
 Dans un incident, **« Historique du thread avant l'erreur »** liste les évènements précédents du même thread (tous
 niveaux, avec le décalage `−60 s`), les 6 derniers d'abord, puis *Remonter plus loin*. En plus :
 
-- **Requête d'origine** : si le MDC porte l'URI/session de la requête, le rapport retrouve sa **première trace** dans
-  le log et affiche le délai jusqu'à l'erreur (`⏱ 60 s depuis la requête`). Au niveau du groupe, « Délai requête →
+- **Requête d'origine** : si le MDC porte l'URI/session de la requête, le rapport retrouve le **début de son activité**
+  dans le log et affiche le délai jusqu'à l'erreur (`⏱ 60 s depuis la requête`). Un même thread enchaîne souvent
+  plusieurs appels avec la même URI et la même session (l'utilisateur relance la même action) : le délai est donc
+  compté depuis la **dernière série de traces** (sans silence de plus de 30 s entre deux traces ; les erreurs précédentes
+  de la même requête sont ignorées). Si la même URI/session se retrouve plus haut dans le thread, c'est indiqué à part
+  (« probablement un appel précédent »), sans fausser le délai principal. Au niveau du groupe, « Délai requête →
   erreur » : un délai constant d'une occurrence à l'autre évoque un timeout.
 - **Timeout annoncé** : quand le message donne la durée (`20,000 milliseconds timeout`), l'heure probable de l'appel
   est calculée (heure de l'erreur − timeout).
@@ -166,8 +170,14 @@ notable.md                     évènements INFO notables (échecs d'authentific
 tracked/<NN-mot-clé>.md        un fichier par mot-clé suivi (voir plus bas), s'il y en a
 errors/<NN-catégorie>/<gN-cause>/summary.md          fiche du groupe : période, périodicité, threads, URL, chaîne d'exceptions…
 errors/<NN-catégorie>/<gN-cause>/incident-<n>.md     un incident : historique du thread AVANT l'erreur, évènements, piles
-stacks/<id>.txt                piles d'appels complètes (une seule fois chacune)
+stacks/<id>.txt                piles d'appels (une seule fois chacune) ; les longues suites de frames de framework y sont repliées
+stacks-full/<id>.txt           la même pile en version complète, quand un repli a eu lieu
 ```
+
+Dans `stacks/`, les suites d'au moins 4 frames Spring, Tomcat, JDK, Hibernate… sont remplacées par une ligne
+(`… 170 frames de framework repliées (Spring, Tomcat, JDK)`). Sont toujours gardés : l'en-tête de l'exception, chaque
+`Caused by`, les frames applicatives et les 3 premières frames de chaque exception (là où elle est levée, souvent dans le
+JDK ou une bibliothèque HTTP). Sur un vrai log, les piles passent de 22 % à 11 % du poids du zip.
 
 Chaque `incident-<n>.md` se termine par **« Voir aussi »** : les autres incidents du même thread dans les ± 5 s, avec
 l'écart signé et le chemin du fichier. Une même panne qui sort sous deux causes (par exemple un incident d'appel
@@ -199,7 +209,8 @@ la casse, ou `re:motif` pour une expression régulière (20 mots-clés max). Le 
 message et le contexte (MDC) de **toutes les lignes, tous niveaux**. Pour chacun :
 
 - les lignes datées (heure, niveau, thread, ligne du fichier, message) rejoignent l'onglet *Démarrages & évènements* du
-  rapport (type `Suivi : …`) et, dans le dossier pour IA, `tracked/<NN-mot-clé>.md` ;
+  rapport (type `Suivi : …`) et, dans le dossier pour IA, `tracked/<NN-mot-clé>.md` ; quand le message est suivi de
+  quelques lignes d'en-tête (méthode, URL et en-têtes d'une requête HTTP), elles sont gardées aussi (« détail ») ;
 - chaque ligne porte le **Δ thread** : le temps écoulé depuis l'évènement précédent du même thread. Entre une requête et
   sa réponse, c'est la durée de l'appel (affichée en gras dès 1 s) ;
 - `tracked/…` signale les **écarts identiques répétés** (à 0,1 s près, entre 1 s et 30 min) : trois fois 120,0 s sur des
@@ -207,9 +218,16 @@ message et le contexte (MDC) de **toutes les lignes, tous niveaux**. Pour chacun
 - au-delà de 400 occurrences, seules les 200 premières et les 200 dernières sont gardées (le nombre omis est indiqué).
 
 Les mots-clés suivis sont anonymisés comme le reste (un utilisateur cité devient `USER-n`, y compris dans le nom du
-fichier). Seule la **première ligne** de chaque message est conservée (600 caractères max) : les **corps de requêtes et
-de réponses HTTP ne sont volontairement pas repris**, car ils contiennent des données métier du client (prompts,
-exigences) que l'anonymiseur ne peut pas nettoyer.
+fichier). Seule la **première ligne** de chaque message est conservée (600 caractères max), plus au plus 6 lignes de
+détail : on s'arrête avant le corps, une ligne vide ou une pile d'appels. Les **corps de requêtes et de réponses HTTP ne
+sont volontairement pas repris**, car ils contiennent des données métier du client (prompts, exigences) que
+l'anonymiseur ne peut pas nettoyer. Les valeurs d'en-têtes secrets (`Authorization`, `Cookie`, `*token*`, `api-key`…)
+sont masquées dans tous les cas, anonymisation ou non.
+
+Sans mot-clé suivi, l'`INDEX.md` du zip le dit explicitement : les lignes INFO courantes (requêtes et réponses d'un appel
+externe) sont du bruit, et la durée d'un appel réussi n'est pas mesurable. Il faut alors refaire l'export après une
+analyse avec des mots-clés (par exemple le nom du logger de l'appel, `LoggingHttpClient` pour les appels HTTP d'un
+client Java). `noise.md` et `noise-rare.md` peuvent être longs : l'index invite à les parcourir avec `grep`.
 
 ## Comment ça découpe
 

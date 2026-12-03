@@ -592,11 +592,14 @@ function timeoutHint(inc) {
 function reqInfo(inc) {
   if (!inc.req) return null;
   var el = Math.max(0, inc.t - inc.req.t) / 1000;
-  return {el: el, txt: dur(el) + (inc.req.older ? ' ou plus' : '')};
+  // wide : le même uri/session se retrouve plus haut dans l'historique du thread (autre appel, ou activité plus ancienne)
+  var wide = inc.req.t0 != null ? Math.max(0, inc.t - inc.req.t0) / 1000 : null;
+  return {el: el, txt: dur(el) + (inc.req.older ? ' ou plus' : ''), wide: wide};
 }
 function incText(inc) {
   var out = [], ri = reqInfo(inc), th = timeoutHint(inc);
-  if (ri) out.push('# requête ' + (inc.uri || '') + ' : première trace ' + fmtMs(inc.req.t) + ' (L' + inc.req.l + '), soit ' + ri.txt + ' avant l\'erreur');
+  if (ri) out.push('# requête ' + (inc.uri || '') + ' : début de l\'activité ' + fmtMs(inc.req.t) + ' (L' + inc.req.l + '), soit ' + ri.txt + ' avant l\'erreur'
+    + (ri.wide != null ? ' ; même uri/session retrouvée plus haut dans le thread dès ' + fmtMs(inc.req.t0) + ' (L' + inc.req.l0 + ', ' + dur(ri.wide) + ' avant l\'erreur : probablement un appel précédent)' : ''));
   if (th) out.push('# timeout annoncé : ' + dur(th) + ' -> appel émis vers ' + fmtMs(inc.t - th * 1000));
   inc.before.slice(-12).forEach(function(c){ out.push('# historique du thread ' + fmtMs(c.t) + ' (' + rel(c.t, inc.t) + ') ' + c.lv + ' ' + c.lg + ': ' + c.m); });
   var seen = {};
@@ -618,7 +621,7 @@ function histBlock(inc, parent) {
     if (from > 0) box.append(h('button', {class: 'btn sm', style: 'margin:2px 0 4px', text: 'Remonter plus loin (+' + from + ' évènements)', onclick: function(){ all = true; paint(); }}));
     for (var i = from; i < hist.length; i++) {
       var c = hist[i], isStart = inc.req && c.l === inc.req.l && c.f === inc.req.f;
-      box.append(evLine(c, 'ctx', rel(c.t, inc.t), isStart ? '▶ 1re trace de la requête' : null));
+      box.append(evLine(c, 'ctx', rel(c.t, inc.t), isStart ? '▶ début de la requête' : null));
     }
     if (all && hist.length > N) box.append(h('button', {class: 'btn sm', style: 'margin:4px 0', text: 'Réduire', onclick: function(){ all = false; paint(); }}));
   }
@@ -626,8 +629,9 @@ function histBlock(inc, parent) {
 }
 function incBody(g, inc) {
   var b = h('div', {class: 'inc-b'}), seen = new Set(), ri = reqInfo(inc), th = timeoutHint(inc);
-  if (ri) b.append(h('div', {class: 'reqline'}, '▶ Requête ', h('b', {text: inc.uri || ''}), ' : première trace à ', h('b', {text: fmtMs(inc.req.t)}),
-    ' (L' + inc.req.l + ') — ', h('b', {text: ri.txt}), ' avant l\'erreur', inc.req.older ? ' (l\'historique conservé ne remonte pas plus loin ; option --history)' : ''));
+  if (ri) b.append(h('div', {class: 'reqline'}, '▶ Requête ', h('b', {text: inc.uri || ''}), ' : début de l\'activité à ', h('b', {text: fmtMs(inc.req.t)}),
+    ' (L' + inc.req.l + ') — ', h('b', {text: ri.txt}), ' avant l\'erreur', inc.req.older ? ' (l\'historique conservé ne remonte pas plus loin ; option --history)' : '',
+    ri.wide != null ? h('span', {class: 'note', text: ' · le même uri/session apparaît plus haut dans le thread dès ' + fmtMs(inc.req.t0) + ' (L' + inc.req.l0 + ', ' + dur(ri.wide) + ' avant l\'erreur) : probablement un appel précédent'}) : null));
   if (th) b.append(h('div', {class: 'reqline'}, '⏱ Timeout annoncé : ', h('b', {text: dur(th)}), ' → appel émis vers ', h('b', {text: fmtMs(inc.t - Math.round(th * 1000))}), ' (heure de l\'erreur − timeout)'));
   histBlock(inc, b);
   b.append(h('div', {class: 'sep', text: inc.ev.length > 1 || inc.n > 1 ? 'Chaîne d\'erreurs (' + inc.n + ' lignes, thread ' + inc.th + ')' : 'Évènement (thread ' + inc.th + ')'}));
@@ -646,7 +650,7 @@ function incEl(g, inc) {
     h('span', {class: 'pill', text: inc.th}),
     inc.run ? h('span', {class: 'pill boot', text: (inc.ph === 'boot' ? 'démarrage ' : 'run ') + '#' + inc.run}) : null,
     inc.n > 1 ? h('span', {class: 'pill', text: inc.n + ' lignes'}) : null,
-    reqInfo(inc) ? h('span', {class: 'pill req', text: '⏱ ' + reqInfo(inc).txt + ' depuis la requête', title: 'Première trace de la requête à ' + fmtMs(inc.req.t) + ' (ligne ' + inc.req.l + ')'}) : null,
+    reqInfo(inc) ? h('span', {class: 'pill req', text: '⏱ ' + reqInfo(inc).txt + ' depuis la requête', title: 'Début de l\'activité de la requête à ' + fmtMs(inc.req.t) + ' (ligne ' + inc.req.l + ')'}) : null,
     inc.uri ? h('span', {class: 'u', text: inc.uri, title: inc.uri}) : null,
     inc.user ? h('span', {class: 'pill', text: '👤 ' + inc.user}) : null,
     h('span', {class: 'pill', style: 'margin-left:auto', text: fileTag(inc.ev[0].f) + 'L' + inc.ev[0].l}));
@@ -712,7 +716,8 @@ function groupCard(g) {
     if (g.where.length) row('Se manifeste par', ul(g.where.map(function(w){ return [w[2], w[1]]; })));
     if (g.req) {
       var a = g.req[0] / 1000, z = g.req[1] / 1000;
-      row('Délai requête → erreur', (a === z || dur(a) === dur(z) ? dur(a) : dur(a) + ' à ' + dur(z)) + ' (sur ' + g.req[2] + ' incident' + (g.req[2] > 1 ? 's' : '') + ' où la requête est identifiée). Un délai constant évoque un timeout.');
+      row('Délai requête → erreur', (a === z || dur(a) === dur(z) ? dur(a) : dur(a) + ' à ' + dur(z)) + ' (sur ' + g.req[2] + ' incident' + (g.req[2] > 1 ? 's' : '') + ' où la requête est identifiée). Un délai constant évoque un timeout.'
+        + (g.req[3] != null ? ' Le même uri/session se retrouve plus haut dans le thread jusqu\'à ' + dur(g.req[3] / 1000) + ' avant l\'erreur (probablement des appels précédents).' : ''));
     }
     row('Threads', h('span', {style: 'display:flex;gap:6px;flex-wrap:wrap'}, pills(g.threads)));
     row('Requêtes (URI)', g.uris.length ? ul(g.uris) : null);
@@ -844,7 +849,7 @@ function viewRuns(root) {
   if (!nt.length) root.append(h('p', {class: 'note', text: 'Aucun évènement notable' + (S.range ? ' sur cette période.' : '.')}));
   else {
     var tb2 = h('tbody');
-    nt.forEach(function(x){ tb2.append(h('tr', null, h('td', {class: 'num', text: fmtFull(x.t)}), h('td', {text: x.label}), h('td', {class: 'lg', text: x.lg}), h('td', {class: 'msg', text: x.m}), h('td', {class: 'num', text: fileTag(x.f) + 'L' + x.l}))); });
+    nt.forEach(function(x){ tb2.append(h('tr', null, h('td', {class: 'num', text: fmtFull(x.t)}), h('td', {text: x.label}), h('td', {class: 'lg', text: x.lg}), h('td', {class: 'msg'}, x.m, x.c && x.c.length ? h('div', {class: 'note', text: x.c.join(' · ')}) : null), h('td', {class: 'num', text: fileTag(x.f) + 'L' + x.l}))); });
     root.append(wrapT(h('table', {class: 'nz'}, h('thead', null, h('tr', null, ['Heure', 'Type', 'Logger', 'Message', 'Ligne'].map(function(x){ return h('th', {text: x}); }))), tb2)));
   }
 }

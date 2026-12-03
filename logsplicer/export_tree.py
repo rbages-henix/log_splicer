@@ -33,6 +33,71 @@ MAX_RARE_ENTRIES = 600
 SEE_ALSO_WINDOW_MS = 5000     # « Voir aussi » : autres incidents du même thread à ± 5 s
 SEE_ALSO_MAX = 8
 TRACK_PREFIX = "Suivi : "     # préfixe des libellés des évènements suivis (cf. analyzer.result)
+STACK_TOP_KEEP = 3            # frames gardées en tête de chaque exception (là où elle est levée), quelle que soit leur origine
+STACK_FOLD_MIN = 4            # une suite de frames de framework plus courte n'est pas repliée (la ligne de repli coûterait autant)
+
+# Frames « de framework » : repliées quand elles s'enchaînent. Le nom en clair sert à la ligne de repli.
+_FRAMEWORK = (
+    ("org.springframework.", "Spring"), ("org.apache.catalina.", "Tomcat"), ("org.apache.tomcat.", "Tomcat"),
+    ("org.apache.coyote.", "Tomcat"), ("jakarta.", "Jakarta"), ("javax.", "Javax"), ("jdk.", "JDK"), ("java.", "JDK"),
+    ("sun.", "JDK"), ("com.sun.", "JDK"), ("org.hibernate.", "Hibernate"), ("org.aspectj.", "AspectJ"),
+    ("org.eclipse.", "Eclipse"), ("io.micrometer.", "Micrometer"), ("io.netty.", "Netty"), ("reactor.", "Reactor"),
+    ("net.bytebuddy.", "ByteBuddy"), ("org.jooq.", "jOOQ"), ("com.zaxxer.", "HikariCP"), ("ch.qos.logback.", "Logback"),
+    ("org.slf4j.", "SLF4J"), ("com.fasterxml.jackson.", "Jackson"), ("org.apache.", "Apache"),
+)
+_FRAME_RX = re.compile(r"^\s*at\s+(?:[\w.$-]+/)?([\w.$<>-]+)\(")
+
+
+def _framework_of(line: str) -> Optional[str]:
+    m = _FRAME_RX.match(line)
+    if not m:
+        return None
+    name = m.group(1)
+    for prefix, label in _FRAMEWORK:
+        if name.startswith(prefix):
+            return label
+    return None
+
+
+def fold_stack(text: str):
+    """Replie les longues suites de frames de framework d'une pile d'appels en une ligne.
+
+    On garde tout ce qui n'est pas un frame (exception, ``Caused by``, ``... n more``), les frames applicatives et les
+    STACK_TOP_KEEP premières frames de chaque exception (là où elle est levée : c'est souvent le JDK ou une
+    bibliothèque HTTP, donc utile). Renvoie (texte replié, nombre de frames repliées)."""
+    out: List[str] = []
+    run: List[str] = []
+    top = 0
+    folded = 0
+
+    def flush() -> None:
+        nonlocal folded
+        if len(run) >= STACK_FOLD_MIN:
+            names = collections.Counter(_framework_of(l) for l in run)
+            labels = ", ".join(n for n, _c in names.most_common(3))
+            out.append(f"\t… {len(run)} frames de framework repliées ({labels})")
+            folded += len(run)
+        else:
+            out.extend(run)
+        run.clear()
+
+    for line in text.split("\n"):
+        if _FRAME_RX.match(line):
+            if top < STACK_TOP_KEEP:
+                top += 1
+                out.append(line)
+            elif _framework_of(line):
+                run.append(line)
+            else:
+                flush()
+                out.append(line)
+        else:
+            flush()
+            out.append(line)
+            if line.strip() and not line.lstrip().startswith(("...", "[")):
+                top = 0                                     # nouvelle exception (en-tête ou « Caused by »)
+    flush()
+    return "\n".join(out), folded
 
 
 # --------------------------------------------------------------------------- #
@@ -233,14 +298,21 @@ class _Tree:
               "(URL, utilisateurs, clients), dans `timeline.md` (que se passait-il à telle heure ?) et dans `threads.md` "
               "(suite des erreurs d'un même thread). Un `grep` dans `errors/` marche aussi : chaque fichier est autonome.",
               "3. Ouvrez le `summary.md` du groupe retenu, puis un ou deux `incident-<n>.md` représentatifs (le premier, "
-              "le dernier, ou celui dont l'heure correspond au ticket). Les piles complètes sont dans `stacks/`.",
+              "le dernier, ou celui dont l'heure correspond au ticket). Les piles d'appels sont dans `stacks/` (les longues "
+              "suites de frames de framework y sont repliées ; la version complète est dans `stacks-full/`).",
               "4. Remontez la chaîne : la section « Historique du thread » d'un incident montre ce que le thread faisait "
               "avant l'erreur (appel d'origine, délai). `runs.md` dit si l'erreur suit un redémarrage.",
               "5. Avant de conclure qu'une trace n'existe pas, consultez `noise.md` : c'est ce qui a été écarté comme "
               "bruit (niveau, fréquence, raison). Un groupe ou un message absent des tableaux peut s'y trouver. "
-              "Les messages rares (20 occurrences au plus) y sont aussi datés un par un dans `noise-rare.md`.",
-              "6. Pour un fonctionnement précis (appel IA, synchronisation…), regardez les mots-clés suivis (`tracked/`, "
-              "s'il y en a) : chaque ligne porte l'heure, le thread et l'écart avec l'évènement précédent du même thread.",
+              "Les messages rares (20 occurrences au plus) y sont aussi datés un par un dans `noise-rare.md`. "
+              "**Ces deux fichiers sont longs : ne les lisez pas en entier, cherchez-y un mot avec `grep`.**",
+              ("6. Pour un fonctionnement précis (appel IA, synchronisation…), regardez les mots-clés suivis (`tracked/`) : "
+               "chaque ligne porte l'heure, le thread et l'écart avec l'évènement précédent du même thread."
+               if self.tracked else
+               "6. **Aucun mot-clé n'a été suivi à l'analyse** (pas de dossier `tracked/`). Les lignes INFO courantes, comme "
+               "les requêtes et réponses d'un appel externe, sont classées en bruit : seuls les messages rares sont datés "
+               "dans `noise-rare.md`, donc **la durée d'un appel réussi n'est pas mesurable ici**. Pour l'obtenir, il faut "
+               "refaire l'export après une analyse avec « mots-clés à suivre » (par exemple le nom du logger de l'appel)."),
               "7. Dans vos conclusions, citez le groupe (`g3`), l'incident (`#3713`) et la ligne du log d'origine (`L13172`) "
               "pour que l'on puisse vérifier dans le fichier de logs.", "",
               "## Conventions", "",
@@ -279,7 +351,8 @@ class _Tree:
                    if self.tracked else []) + (
               ["- `notable.md` : évènements notables repérés par les règles (échecs d'authentification, arrêts, mémoire…)."]
               if self._rule_notable() else []) + [
-              "- `stacks/` : piles d'appels complètes (une fois chacune, référencées par leur identifiant).", "",
+              "- `stacks/` : piles d'appels (une fois chacune, référencées par leur identifiant), frames de framework "
+              "repliées ; `stacks-full/` : les mêmes piles en version complète, quand un repli a eu lieu.", "",
               f"*Généré par Log Splicer {__version__} le {m.get('generated') or time.strftime('%Y-%m-%d %H:%M:%S')}.*"]
         self.add("INDEX.md", L)
 
@@ -432,7 +505,9 @@ class _Tree:
             omitted = max(0, int(tr.get("omitted", 0)))
             L = [f"# Suivi du mot-clé {code(tr['kw'], 120)}", "",
                  "Occurrences de ce mot-clé dans le log (cherché dans le logger, le message et le contexte MDC, sans tenir "
-                 "compte de la casse ; première ligne de chaque évènement seulement), tous niveaux confondus.", "",
+                 "compte de la casse), tous niveaux confondus. Chaque évènement est réduit à sa première ligne, plus "
+                 "quelques lignes de détail quand elles suivent (méthode, URL, en-têtes d'un appel HTTP) ; les corps de "
+                 "requêtes et de réponses ne sont jamais conservés.", "",
                  f"- Occurrences dans le log : {num(tr.get('count', 0))} ; listées ici : {len(evs)}"
                  + (f" ({num(omitted)} du milieu omises : seules les premières et les dernières sont conservées)"
                     if omitted else "")]
@@ -457,8 +532,9 @@ class _Tree:
                     gaps.append((d, e))
                 last[th] = e["t"]
                 ctx = f" — contexte {code(e['x'], 160)}" if e.get("x") else ""
+                det = (" — détail : " + " ; ".join(one_line(c, 200) for c in e["c"][:6])) if e.get("c") else ""
                 body.append(f"- {ts(e['t'], True)} {self.loc(e.get('f'), e.get('l'))} {e.get('lv') or ''} {e.get('lg') or ''} "
-                            f"[{th}] : {one_line(e.get('m'), 300)}{delta}{ctx}")
+                            f"[{th}] : {one_line(e.get('m'), 300)}{delta}{det}{ctx}")
             # au-delà de 30 min, c'est un thread réutilisé pour autre chose, pas la durée d'un appel
             usable = [g for g in gaps if 1000 <= g[0] < 1_800_000]
             same = collections.Counter(round(d / 1000.0, 1) for d, _e in usable)
@@ -579,8 +655,12 @@ class _Tree:
         if g.get("clients"):
             L.append(f"- **Clients** : {pairs(g['clients'])}")
         if req:
-            L.append(f"- **Délai requête → erreur** : de {dur(req[0])} à {dur(req[1])} "
-                     f"(requête d'origine retrouvée pour {req[2]} incident(s))")
+            span = dur(req[0]) if dur(req[0]) == dur(req[1]) else f"de {dur(req[0])} à {dur(req[1])}"
+            L.append(f"- **Délai requête → erreur** : {span} "
+                     f"(début de l'activité de la requête retrouvé pour {req[2]} incident(s))"
+                     + (f". Le même uri/session se retrouve plus haut dans le thread jusqu'à {dur(req[3])} avant l'erreur "
+                        "(probablement des appels précédents, pas le délai de cette erreur)"
+                        if len(req) > 3 and req[3] is not None else ""))
         if g.get("frames"):
             L.append(f"- **Premier appel applicatif** : {pairs(g['frames'], 3)}")
         if g.get("count", 0) > 3:
@@ -642,9 +722,13 @@ class _Tree:
                 L.append(f"- **{label}** : {code(inc[key], 200)}")
         req = inc.get("req")
         if req:
-            L.append(f"- **Requête d'origine** : première trace connue {self.loc(req.get('f'), req.get('l'))} à "
+            L.append(f"- **Requête d'origine** : début de son activité {self.loc(req.get('f'), req.get('l'))} à "
                      f"{hms(req['t'])}, soit {dur(max(0, t - req['t']))} avant l'erreur"
                      + (" (peut-être plus ancienne : l'historique conservé est tronqué)" if req.get("older") else ""))
+            if req.get("t0") is not None:
+                L.append(f"- **Même uri/session plus haut dans le thread** : dès {hms(req['t0'])} "
+                         f"({self.loc(req.get('f0'), req.get('l0'))}), soit {dur(max(0, t - req['t0']))} avant l'erreur — "
+                         "probablement un appel précédent (voir l'historique du thread), pas le délai de cette erreur")
         near = [x for x in self.by_thread.get(inc.get("th") or "?", [])
                 if x[2] != inc["id"] and t - SEE_ALSO_WINDOW_MS <= x[0] <= t2 + SEE_ALSO_WINDOW_MS]
         if near:
@@ -693,9 +777,16 @@ class _Tree:
             where = ", ".join(f"{gid} incident #{iid} {self.loc(f, l)}" for gid, iid, l, f in use[:5])
             if len(use) > 5:
                 where += f" (+{len(use) - 5})"
-            cut = len(text) > MAX_STACK_CHARS
-            body = text[:MAX_STACK_CHARS] + ("\n[… pile tronquée par Log Splicer]" if cut else "")
-            self.add(f"stacks/{sid}.txt", [f"# Pile d'appels {sid}", f"# Utilisée par : {where}", "#", body])
+            full = text[:MAX_STACK_CHARS] + ("\n[… pile tronquée par Log Splicer]" if len(text) > MAX_STACK_CHARS else "")
+            folded, n = fold_stack(text)
+            if n:
+                short = folded[:MAX_STACK_CHARS] + ("\n[… pile tronquée par Log Splicer]" if len(folded) > MAX_STACK_CHARS else "")
+                self.add(f"stacks/{sid}.txt", [
+                    f"# Pile d'appels {sid} — {n} frames de framework repliées, pile complète : stacks-full/{sid}.txt",
+                    f"# Utilisée par : {where}", "#", short])
+                self.add(f"stacks-full/{sid}.txt", [f"# Pile d'appels {sid} (complète)", f"# Utilisée par : {where}", "#", full])
+            else:
+                self.add(f"stacks/{sid}.txt", [f"# Pile d'appels {sid}", f"# Utilisée par : {where}", "#", full])
 
     def build(self) -> Dict[str, str]:
         self.index()
