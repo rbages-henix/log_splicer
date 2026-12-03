@@ -61,6 +61,8 @@ python splice.py archive.zip                   # .gz et .zip acceptés ; plusieu
 python splice.py --gui                         # ouvre l'application (idem sans argument) ; --port N, --data-dir DOSSIER
 python splice.py squash-tm.log --anonymize --anon-term "Acme" --anon-term "Projet Phoenix" --anon-map table.json
                                                # rapport anonymisé : squash-tm.anonymise.splice.html (+ table de correspondance)
+python splice.py squash-tm.log --anonymize --tree arbo.zip --ticket ticket.txt --no-open
+                                               # + « dossier pour IA » (zip arborescent, voir plus bas) avec le ticket anonymisé
 ```
 
 Avec des fichiers et sans `--gui`, c'est le mode ligne de commande (rapport HTML autonome à côté du log).
@@ -141,6 +143,41 @@ mémorisés (via *Aperçu*, *Exporter* ou *Enregistrer les réglages* dans « Ex
 si l'anonymisation échoue, **rien n'est copié** (jamais le texte d'origine par défaut). Décocher l'interrupteur copie le texte
 brut, avec un avertissement. Un texte **sélectionné à la souris** puis copié (Ctrl+C) n'est pas concerné : il reste tel qu'affiché.
 
+## Dossier pour IA (zip arborescent)
+
+Au lieu du rapport HTML, **Exporter…** → *Dossier pour IA (zip)* produit une arborescence de petits fichiers Markdown
+qu'une IA (ou une personne) parcourt pour retrouver elle-même les éléments utiles à un ticket **sans lire tout le log** :
+elle lit `INDEX.md`, n'ouvre que le dossier du groupe qui correspond au symptôme, puis un ou deux incidents. En ligne de
+commande : `--tree dossier.zip` (+ `--ticket ticket.txt`, et les options d'anonymisation).
+
+```
+INDEX.md                       point d'entrée : mode d'emploi pour l'IA, conventions, une ligne par groupe d'erreurs
+TICKET.md                      (facultatif) le texte du ticket, anonymisé avec les mêmes pseudonymes que les logs
+runs.md                        démarrages/arrêts, versions Java, profils, groupes observés par démarrage
+timeline.md                    pics d'ERROR et de WARN dans le temps, groupes actifs à chaque créneau
+threads.md                     familles de threads + chronologie des incidents thread par thread
+entities.md                    URL, utilisateurs, clients → groupes où ils apparaissent
+noise.md                       ce qui a été écarté comme bruit (garde-fou : « ça n'existe pas » → vérifier ici)
+errors/<NN-catégorie>/<gN-cause>/summary.md          fiche du groupe : période, périodicité, threads, URL, chaîne d'exceptions…
+errors/<NN-catégorie>/<gN-cause>/incident-<n>.md     un incident : historique du thread AVANT l'erreur, évènements, piles
+stacks/<id>.txt                piles d'appels complètes (une seule fois chacune)
+```
+
+Chaque fichier est court et autonome (la médiane fait ~1 Ko), les chemins sont ASCII et courts (limite Windows de 260
+caractères), les heures et numéros de ligne (`L13172`) sont ceux du log d'origine pour que les conclusions restent
+vérifiables. Le texte du ticket, s'il est fourni, passe par **le même anonymiseur** que les logs : un utilisateur ou une IP
+cités dans le ticket gardent le même pseudonyme dans les fichiers. La **table de correspondance n'est jamais incluse** dans
+le zip. Le nom du zip et du dossier racine sont neutres quand l'export est anonymisé (`log-splicer-anonymise-AAAAMMJJ`).
+
+Utilisation avec un agent qui a accès aux fichiers (Claude Code, Cowork…) : décompresser, ouvrir le dossier, lui donner le
+ticket et lui demander de **commencer par `INDEX.md`**. Sans accès aux fichiers (simple chat), `INDEX.md` suffit déjà pour
+un premier tri, et on peut coller un `summary.md` ou un `incident-<n>.md` à la demande.
+
+Limites : comme pour le rapport, seuls les premiers et derniers incidents d'un groupe ont leur fichier (les autres sont
+comptés, avec leurs pics horaires) ; une pile de plus de 100 000 caractères est tronquée ; l'IA ne voit pas le log brut,
+donc une trace classée « bruit » n'est visible que dans `noise.md`. **Envoyer ces fichiers à un service d'IA externe reste
+une décision à prendre au regard des règles du client** : l'export non anonymisé est signalé par un avertissement.
+
 ## Comment ça découpe
 
 1. **Évènement** = ligne d'en-tête (`[date] SquashTM - PID NIVEAU [thread] [mdc] --- logger: message`) + lignes de
@@ -177,6 +214,7 @@ logsplicer/parser.py        lecture en flux, détection de format et d'encodage,
 logsplicer/analyzer.py      incidents, groupes par cause, bruit, périodicité, démarrages
 logsplicer/service.py       fichiers -> résultat d'analyse (partagé par l'application et la ligne de commande)
 logsplicer/anonymize.py     anonymisation du résultat avant export (pseudonymes cohérents, table de correspondance)
+logsplicer/export_tree.py   export « dossier pour IA » : résultat -> arborescence Markdown dans un zip
 logsplicer/store.py         analyses sauvegardées, groupes masqués, règles personnalisées (%LOCALAPPDATA%\LogSplicer)
 logsplicer/server.py        serveur local 127.0.0.1 (envoi, tâches d'analyse, API), ouverture de la fenêtre
 logsplicer/app.html         l'interface de l'application (accueil, progression, analyses récentes, règles)

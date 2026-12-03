@@ -76,6 +76,16 @@ class UnitTests(unittest.TestCase):
         self.assertNotIn("s3cr3t", out)
         self.assertIn("@git.example.org/r.git", out)                     # l'hôte public example.org est conservé
 
+    def test_request_path_after_cookie_is_kept_but_scrubbed(self):
+        # « no session cookie : /squash/... » : le chemin de la requête est utile pour remonter l'appel d'origine
+        out, _ = self.a("Received request with no session cookie : /squash/api/rest/latest/requirements?user=bob&id=3 from 10.1.2.3")
+        self.assertIn("no session cookie : /squash/api/rest/latest/requirements?user=", out)
+        self.assertNotIn("bob", out)
+        self.assertNotIn("10.1.2.3", out)
+        out, _ = self.a("Cookie: JSESSIONID=ABCDEF1234567890 Set-Cookie: sid=/ab/cdef; Path=/")      # une vraie valeur reste masquée
+        self.assertNotIn("ABCDEF1234567890", out)
+        self.assertNotIn("/ab/cdef", out)
+
     def test_ip_versions_and_loopback(self):
         out, an = self.a("peer 172.18.0.1:5432 and 127.0.0.1:8080 and 0.0.0.0 using Java 25.0.5.1 "
                          "Changeset tm-1.2.0.34-1 version 10.1.30.2 v1.2.3.4 [x/10.0.0.9]")

@@ -256,6 +256,10 @@ class Anonymizer:
             sv = m.group("sv")
             if sv.strip("\"'") in ("", "***"):
                 return m.group(0)
+            if re.match(r"/[\w.-]+/", sv) and re.search(r"(?i)cookie[\"']?\s*[=:]\s*$", m.group("sk")):
+                # « no session cookie : /squash/api/... » : c'est le chemin de la requête, pas une valeur de cookie ;
+                # on le garde (utile pour remonter l'appel d'origine) en l'anonymisant avec les autres règles
+                return m.group("sk") + self.scrub(sv)
             self.counts["secrets"] += 1
             return m.group("sk") + self._mask(sv)
         if g == "bearer":

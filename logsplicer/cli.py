@@ -8,7 +8,8 @@ import sys
 import traceback
 import webbrowser
 
-from .anonymize import CATEGORY_KEYS, anonymize_result
+from .anonymize import CATEGORY_KEYS, Anonymizer
+from .export_tree import build_tree, write_zip
 from .parser import PATTERNS, Cancelled
 from .report import fmt_ts, write_report
 from .service import run_analysis
@@ -55,6 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="fichier texte : un terme à masquer par ligne ; implique --anonymize")
     ap.add_argument("--anon-map", metavar="FICHIER",
                     help="écrire la table de correspondance original -> pseudonyme (JSON, à garder en interne) ; implique --anonymize")
+    ap.add_argument("--tree", metavar="ZIP",
+                    help="produire aussi un « dossier pour IA » : zip d'une arborescence de petits fichiers Markdown "
+                         "(INDEX.md, un dossier par catégorie et par groupe d'erreurs, incidents, piles…) qu'une IA "
+                         "parcourt sans tout lire ; anonymisé si les options d'anonymisation sont données")
+    ap.add_argument("--ticket", metavar="FICHIER",
+                    help="texte du ticket de support, joint au zip sous le nom TICKET.md (anonymisé avec les mêmes "
+                         "pseudonymes que les logs si l'anonymisation est active) ; nécessite --tree")
     ap.add_argument("-q", "--quiet", action="store_true", help="n'afficher que le chemin du rapport")
     return ap
 
@@ -93,6 +101,17 @@ def main(argv=None) -> int:
     if args.gui or not args.files:
         return run_gui(args)
     files = args.files
+    if args.ticket and not args.tree:
+        print("Erreur : --ticket nécessite --tree.", file=sys.stderr)
+        return 2
+    ticket = None
+    if args.ticket:
+        try:
+            with open(args.ticket, encoding="utf-8-sig", errors="replace") as f:
+                ticket = f.read()
+        except OSError as e:
+            print(f"Erreur : {e}", file=sys.stderr)
+            return 2
     try:
         result = run_analysis(files, gap=args.gap, context=args.context, history_min=args.history,
                               history_events=args.history_events, max_incidents=args.max_incidents,
@@ -113,7 +132,10 @@ def main(argv=None) -> int:
         except (ValueError, OSError) as e:
             print(f"Erreur : {e}", file=sys.stderr)
             return 2
-        result, anon_rep = anonymize_result(result, cats, terms)
+        an = Anonymizer(cats, terms)
+        result, anon_rep = an.run(result)
+        if ticket:
+            ticket = an.scrub_snippet(ticket)
         if args.anon_map:
             with open(args.anon_map, "w", encoding="utf-8") as f:
                 json.dump(anon_rep["mapping"], f, ensure_ascii=False, indent=1)
@@ -124,11 +146,23 @@ def main(argv=None) -> int:
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=1)
+    tree_out, tree_n = None, 0
+    if args.tree:
+        tree_out = os.path.abspath(args.tree)
+        try:
+            tree_n = write_zip(build_tree(result, ticket), tree_out, root=os.path.splitext(os.path.basename(tree_out))[0])
+        except OSError as e:
+            print(f"Erreur : {e}", file=sys.stderr)
+            return 2
 
     if args.quiet:
         print(out)
+        if tree_out:
+            print(tree_out)
     else:
         _summary(result, out)
+        if tree_out:
+            print(f"  Dossier pour IA : {tree_out} ({tree_n} fichiers ; point d'entrée : INDEX.md)\n")
         if anon_rep:
             detail = ", ".join(f"{k} {v}" for k, v in anon_rep["counts"].items() if v)
             print(f"  Anonymisation : {anon_rep['total']} remplacement(s) ({detail or 'rien à masquer'}). "

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import __version__
 from .analyzer import load_rules
 from .anonymize import CATEGORIES, CATEGORY_KEYS, Anonymizer, anonymize_result, parse_terms
+from .export_tree import zip_bytes
 from .parser import Cancelled
 from .report import render_html
 from .service import run_analysis
@@ -32,6 +33,7 @@ from .store import EXAMPLE_RULES, Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFERRED_PORT = 47821                 # port stable => le navigateur retrouve ses préférences (thème...)
+MAX_TICKET_CHARS = 200_000             # texte de ticket joint à l'export « dossier pour IA »
 PARAM_LIMITS = {                       # nom -> (type, min, max)
     "gap": (float, 0.0, 600.0), "context": (float, 0.0, 600.0), "history_min": (float, 0.0, 1440.0),
     "history_events": (int, 1, 500), "max_incidents": (int, 1, 500),
@@ -239,6 +241,45 @@ def make_handler(app: App):
                 raise ValueError("Liste de termes attendue.")
             return [c for c in CATEGORY_KEYS if c in cats], parse_terms(terms)
 
+        def _drain(self) -> None:
+            """Lit (et jette) un petit corps de requête avant de la refuser : sinon, sous Windows, le client peut voir la
+            connexion coupée (WinError 10053) au lieu de la réponse 403."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return
+            while 0 < n <= (1 << 20):
+                chunk = self.rfile.read(min(65536, n))
+                if not chunk:
+                    break
+                n -= len(chunk)
+
+        def _export_data(self, aid: str, b: dict):
+            """Prépare un export : (résultat éventuellement anonymisé, anonymisé ?, texte du ticket ou None).
+            Le texte du ticket (facultatif) est anonymisé avec les mêmes pseudonymes que le résultat.
+            Renvoie None si l'analyse n'existe pas. Mémorise les réglages d'anonymisation."""
+            result = store.load(aid)
+            if result is None:
+                return None
+            ticket = b.get("ticket")
+            if ticket is not None and not isinstance(ticket, str):
+                raise ValueError("Texte du ticket invalide.")
+            if ticket and len(ticket) > MAX_TICKET_CHARS:
+                raise ValueError(f"Texte du ticket trop long ({MAX_TICKET_CHARS} caractères au maximum).")
+            if b.get("anonymize"):
+                cats, terms = self._anon_opts(b)
+                an = Anonymizer(cats, terms)
+                result, _rep = an.run(result)
+                if ticket:
+                    ticket = an.scrub_snippet(ticket)
+                store.set_anon_settings(True, cats, terms)
+                return result, True, ticket
+            prev = store.anon_settings()
+            cats, terms = (self._anon_opts(b) if isinstance(b.get("categories"), list)
+                           else (prev["categories"], prev["terms"]))
+            store.set_anon_settings(False, cats, terms)
+            return result, False, ticket
+
         def _host_ok(self) -> bool:
             host = (self.headers.get("Host") or "").lower()
             return host in (f"127.0.0.1:{app.port}", f"localhost:{app.port}")
@@ -258,6 +299,7 @@ def make_handler(app: App):
                 u = urlsplit(self.path)
                 path, qs = u.path, parse_qs(u.query)
                 if not self._host_ok():
+                    self._drain()
                     return self._err(403, "Hôte refusé.")
                 if method == "GET" and path == "/":
                     with open(os.path.join(HERE, "app.html"), encoding="utf-8") as f:
@@ -268,6 +310,7 @@ def make_handler(app: App):
                 if path == "/favicon.ico":
                     return self._send(204, b"", "image/x-icon")
                 if not self._token_ok(qs):
+                    self._drain()
                     return self._err(403, "Jeton invalide (rechargez la page).")
                 return self._api(method, path, qs)
             except (BrokenPipeError, ConnectionResetError):
@@ -377,24 +420,30 @@ def make_handler(app: App):
                 return self._json(rep)
             m = re.fullmatch(r"/report/([0-9a-z-]+)/export", path)
             if m and method == "POST":                                  # export HTML, éventuellement anonymisé
-                b = self._body_json()
-                result = store.load(m.group(1))
-                if result is None:
+                got = self._export_data(m.group(1), self._body_json())
+                if got is None:
                     return self._err(404, "Analyse introuvable.")
-                if b.get("anonymize"):
-                    cats, terms = self._anon_opts(b)
-                    result, _rep = anonymize_result(result, cats, terms)
-                    store.set_anon_settings(True, cats, terms)
+                result, anon, _ticket = got
+                if anon:
                     fname = "rapport-anonymise-" + time.strftime("%Y%m%d") + ".splice.html"
                 else:
-                    prev = store.anon_settings()
-                    cats, terms = (self._anon_opts(b) if isinstance(b.get("categories"), list)
-                                   else (prev["categories"], prev["terms"]))
-                    store.set_anon_settings(False, cats, terms)
                     meta = store.meta(m.group(1)) or {}
                     fname = re.sub(r"[^\w.-]+", "_", meta.get("title", "rapport")) + ".splice.html"
                 return self._send(200, render_html(result, app=None).encode("utf-8"), "text/html; charset=utf-8",
                                   {"Content-Disposition": f'attachment; filename="{fname}"'})
+            m = re.fullmatch(r"/report/([0-9a-z-]+)/export-tree", path)
+            if m and method == "POST":                                  # export « dossier pour IA » (zip), éventuellement anonymisé
+                got = self._export_data(m.group(1), self._body_json())
+                if got is None:
+                    return self._err(404, "Analyse introuvable.")
+                result, anon, ticket = got
+                if anon:
+                    base = "log-splicer-anonymise-" + time.strftime("%Y%m%d")
+                else:
+                    meta = store.meta(m.group(1)) or {}
+                    base = re.sub(r"[^\w.-]+", "_", meta.get("title", "analyse")) + "-arbo"
+                return self._send(200, zip_bytes(result, ticket, base), "application/zip",
+                                  {"Content-Disposition": f'attachment; filename="{base}.zip"'})
             m = re.fullmatch(r"/report/([0-9a-z-]+)(/download)?", path)
             if m and method == "GET":
                 result = store.load(m.group(1))

@@ -142,6 +142,12 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
 .sw{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;padding:3px 8px;border:1px solid var(--ring);border-radius:6px;background:var(--surface)}
 .sw:has(input:checked){background:var(--accent-bg);color:var(--accent-ink);border-color:transparent}
 .chk{display:flex;gap:8px;align-items:center;padding:4px 0 6px;cursor:pointer}
+.fmt{display:grid;gap:2px;margin:2px 0 8px}
+.fmt .chk{align-items:flex-start}
+.fmt small{display:block;color:var(--ink2);font-size:12.5px;font-weight:400}
+.fmt input{margin-top:3px}
+#treeBox{margin:2px 0 8px}
+#treeWarn{margin:0 0 8px}
 .cats{display:grid;gap:7px;margin:6px 0 12px}
 .cat{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start;cursor:pointer}
 .cat small{color:var(--ink2);font-size:12px;display:block}
@@ -229,16 +235,29 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
     <span class="grow"></span>
     <label class="sw" title="Les boutons « Copier » du rapport anonymisent le texte copié, avec les catégories et termes de l'export (mêmes pseudonymes). La sélection manuelle à la souris n'est pas concernée.">
       <input type="checkbox" id="copyAnon"><span>Copie anonymisée</span></label>
-    <button class="btn" id="exportBtn" title="Rapport HTML autonome à joindre à un ticket, avec anonymisation possible">Exporter…</button>
+    <button class="btn" id="exportBtn" title="Rapport HTML autonome ou dossier pour IA (zip), avec anonymisation possible">Exporter…</button>
     <button class="btn danger" id="delBtn">Supprimer</button>
   </div>
   <iframe id="frame" title="Rapport d'analyse"></iframe>
 </section>
 
 <dialog id="exportDlg" aria-labelledby="exportTitle">
-  <div class="dh"><h2 id="exportTitle">Exporter le rapport HTML</h2>
-    <p class="note">Fichier autonome (aucune dépendance réseau), à joindre à un ticket.</p></div>
+  <div class="dh"><h2 id="exportTitle">Exporter l'analyse</h2></div>
   <div class="db">
+    <div class="fmt" role="radiogroup" aria-label="Format d'export">
+      <label class="chk"><input type="radio" name="fmt" id="fmtHtml" value="html" checked>
+        <span><b>Rapport HTML</b><small>Fichier autonome (aucune dépendance réseau), à lire dans un navigateur ou à joindre à un ticket.</small></span></label>
+      <label class="chk"><input type="radio" name="fmt" id="fmtTree" value="tree">
+        <span><b>Dossier pour IA (zip)</b><small>Arborescence de petits fichiers Markdown : <code>INDEX.md</code>, un dossier par catégorie et par groupe d'erreurs,
+          incidents avec l'historique de leur thread, piles, chronologie, bruit. Une IA y retrouve les éléments pertinents d'un ticket sans tout lire.</small></span></label>
+    </div>
+    <div id="treeBox" hidden>
+      <label class="tl">Texte du ticket (facultatif)
+        <textarea id="ticketTxt" spellcheck="false" placeholder="Collez ici la description du problème : elle sera jointe au zip (TICKET.md) pour que l'IA sache quoi chercher."></textarea></label>
+      <p class="note">Si l'anonymisation est active, le texte du ticket est anonymisé avec <b>les mêmes pseudonymes</b> que les logs
+        (un utilisateur ou une IP cités dans le ticket restent reliables aux logs). Il n'est pas mémorisé.</p>
+    </div>
+    <div class="alert err" id="treeWarn" hidden role="alert">Dossier <b>non anonymisé</b> : ne l'envoyez pas à un service d'IA externe.</div>
     <label class="chk"><input type="checkbox" id="anonOn"><b>Anonymiser le contenu avant l'export</b></label>
     <div id="anonBox">
       <p class="note">Les valeurs sensibles sont remplacées par des pseudonymes <b>cohérents</b> (USER-1, IP-2…) : regroupements et chaînes
@@ -585,8 +604,12 @@ function anonPayload(){
   var cats = Array.prototype.map.call($('#anonCats').querySelectorAll('input:checked'), function(i){ return i.getAttribute('data-cat'); });
   return {categories: cats, terms: $('#anonTerms').value.split('\n')};
 }
+function exportFmt(){ return $('#fmtTree').checked ? 'tree' : 'html'; }
 function syncAnon(){
-  var on = $('#anonOn').checked; $('#anonBox').hidden = !on; $('#exportGo').textContent = on ? 'Exporter (anonymisé)' : 'Exporter';
+  var on = $('#anonOn').checked, tree = exportFmt() === 'tree';
+  $('#anonBox').hidden = !on; $('#treeBox').hidden = !tree; $('#treeWarn').hidden = !(tree && !on);
+  $('#exportTitle').textContent = tree ? 'Exporter un dossier pour IA (zip)' : 'Exporter le rapport HTML';
+  $('#exportGo').textContent = (tree ? 'Exporter le zip' : 'Exporter') + (on ? ' (anonymisé)' : '');
 }
 function exportErr(msg){ var e = $('#exportErr'); e.hidden = !msg; e.textContent = msg || ''; }
 $('#exportBtn').addEventListener('click', function(){
@@ -596,6 +619,8 @@ $('#exportBtn').addEventListener('click', function(){
     var s = r.settings; anonCats = r.categories;
     var sel = s.categories || r.categories.map(function(c){ return c.key; });
     $('#anonOn').checked = !!s.anonymize; $('#anonTerms').value = (s.terms || []).join('\n');
+    $('#fmtTree').checked = LS.get('logsplicer:app:exportFmt', 'html') === 'tree'; $('#fmtHtml').checked = !$('#fmtTree').checked;
+    $('#ticketTxt').value = '';                                  // jamais conservé d'une analyse à l'autre
     var box = $('#anonCats'); box.replaceChildren();
     r.categories.forEach(function(c){
       box.append(h('label', {class: 'cat'}, h('input', {type: 'checkbox', 'data-cat': c.key, checked: sel.indexOf(c.key) >= 0 || null}),
@@ -605,6 +630,9 @@ $('#exportBtn').addEventListener('click', function(){
   }, function(e){ showErr(e.message); });
 });
 $('#anonOn').addEventListener('change', syncAnon);
+Array.prototype.forEach.call(document.querySelectorAll('input[name=fmt]'), function(r){
+  r.addEventListener('change', function(){ LS.set('logsplicer:app:exportFmt', exportFmt()); syncAnon(); });
+});
 $('#anonSave').addEventListener('click', function(){
   exportErr('');
   api('PUT', '/api/anon', Object.assign(anonPayload(), {anonymize: $('#anonOn').checked})).then(function(){
@@ -645,16 +673,23 @@ $('#anonMap').addEventListener('click', function(){
   }, function(e){ exportErr(e.message); });
 });
 $('#exportGo').addEventListener('click', function(){
-  var id = currentId(), on = $('#anonOn').checked, btn = $('#exportGo'); exportErr('');
+  var id = currentId(), on = $('#anonOn').checked, btn = $('#exportGo'), tree = exportFmt() === 'tree'; exportErr('');
   btn.disabled = true;
-  fetch('/report/' + id + '/export', {method: 'POST', headers: {'X-LS-Token': TOKEN, 'Content-Type': 'application/json'},
-                                       body: JSON.stringify(Object.assign(anonPayload(), {anonymize: on}))})
+  var body = Object.assign(anonPayload(), {anonymize: on});
+  if (tree) body.ticket = $('#ticketTxt').value;
+  fetch('/report/' + id + (tree ? '/export-tree' : '/export'), {method: 'POST', headers: {'X-LS-Token': TOKEN, 'Content-Type': 'application/json'},
+                                       body: JSON.stringify(body)})
     .then(function(r){
       if (!r.ok) return r.json().then(function(d){ throw new Error(d.error || ('Erreur ' + r.status)); });
       var m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
-      return r.blob().then(function(b){ saveBlob(b, m ? m[1] : 'rapport.splice.html'); });
+      return r.blob().then(function(b){ saveBlob(b, m ? m[1] : (tree ? 'dossier-ia.zip' : 'rapport.splice.html')); });
     })
-    .then(function(){ exportDlg.close(); toast(on ? 'Rapport anonymisé exporté. Relisez-le avant de l\'envoyer.' : 'Rapport exporté (non anonymisé).'); },
+    .then(function(){
+      exportDlg.close();
+      var what = tree ? 'Dossier pour IA' : 'Rapport';
+      toast(on ? what + ' anonymisé exporté. Relisez-le avant de l\'envoyer.' : what + ' exporté (non anonymisé).' +
+        (tree ? ' Demandez à l\'IA de commencer par INDEX.md.' : ''));
+    },
           function(e){ exportErr(e.message); })
     .then(function(){ btn.disabled = false; });
 });
