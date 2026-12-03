@@ -27,9 +27,9 @@ dédiée (Edge/Chrome en mode « app », sinon le navigateur par défaut).
 1. **Déposez** vos fichiers de logs dans la fenêtre — ou **Choisir des fichiers…** (fenêtre Windows : le fichier est lu
    sur place, sans copie, pratique pour les gros logs). `.log`, `.txt`, `.gz`, `.zip` ; plusieurs fichiers possibles
    (logs en rotation) : ils sont classés par date de modification, réordonnables avec ↑ ↓.
-2. *Options d'analyse* (facultatif) : nom de l'analyse, **mots-clés à suivre** (voir plus bas), écart max d'une chaîne
-   d'erreurs, historique du thread, période *depuis / jusqu'à*… Elles sont mémorisées (sauf les mots-clés, propres à
-   chaque analyse).
+2. *Options d'analyse* (facultatif) : nom de l'analyse, **mots-clés à suivre** et **suivi automatique des loggers**
+   (voir plus bas), écart max d'une chaîne d'erreurs, historique du thread, période *depuis / jusqu'à*… Elles sont
+   mémorisées (sauf les mots-clés, propres à chaque analyse).
 3. **Analyser** : barre de progression avec bouton *Annuler*, puis le rapport s'affiche.
 4. **Analyses récentes** : chaque analyse est conservée (compressée) et se rouvre en un clic, sans relire le log ;
    **Exporter…** produit le rapport HTML autonome à joindre à un ticket, avec une option
@@ -74,7 +74,7 @@ Options utiles : `--gap SEC` (écart max entre deux erreurs d'un thread pour for
 `--history MIN` / `--history-events N` (jusqu'où remonter dans l'historique du thread avant une erreur : 15 min /
 30 évènements), `--context SEC` (contexte après l'erreur, 3 s), `--max-incidents N` (occurrences détaillées par
 groupe, 20 + les 5 dernières), `--rules fichier.json`, `--json brut.json`, `--format`/`--encoding` pour forcer la
-détection.
+détection, `--no-auto-track` (pas de suivi automatique des loggers : le fichier n'est lu qu'une fois).
 
 Le fichier est lu **en flux** : pas de limite de taille en mémoire (≈ 7 Mo/s ; 45 Mo en ~7 s).
 
@@ -174,10 +174,14 @@ stacks/<id>.txt                piles d'appels (une seule fois chacune) ; les lon
 stacks-full/<id>.txt           la même pile en version complète, quand un repli a eu lieu
 ```
 
-Dans `stacks/`, les suites d'au moins 4 frames Spring, Tomcat, JDK, Hibernate… sont remplacées par une ligne
-(`… 170 frames de framework repliées (Spring, Tomcat, JDK)`). Sont toujours gardés : l'en-tête de l'exception, chaque
-`Caused by`, les frames applicatives et les 3 premières frames de chaque exception (là où elle est levée, souvent dans le
-JDK ou une bibliothèque HTTP). Sur un vrai log, les piles passent de 22 % à 11 % du poids du zip.
+Dans `stacks/`, l'infrastructure est repliée : tout ce qui se trouve **sous la première frame de contrôleur**
+(`…Controller`, donc filtres web, Spring MVC, Tomcat, y compris les filtres de l'application) devient une ligne
+(`… 168 frames sous le contrôleur repliées`), et ailleurs les suites d'au moins 4 frames Spring, JDK, Hibernate… aussi
+(`… 18 frames de framework repliées (Spring, JDK)`). Sont toujours gardés : l'en-tête de l'exception, chaque `Caused by`,
+les frames applicatives au-dessus du contrôleur et les 3 premières frames de chaque exception (là où elle est levée,
+souvent dans le JDK ou une bibliothèque HTTP). Si l'exception naît dans un filtre, il n'y a pas de contrôleur dans la pile
+et seuls les repliements de frames de framework s'appliquent. Sur un vrai log, les piles passent de 22 % à 11 % du poids
+du zip.
 
 Chaque `incident-<n>.md` se termine par **« Voir aussi »** : les autres incidents du même thread dans les ± 5 s, avec
 l'écart signé et le chemin du fichier. Une même panne qui sort sous deux causes (par exemple un incident d'appel
@@ -224,10 +228,36 @@ sont volontairement pas repris**, car ils contiennent des données métier du cl
 l'anonymiseur ne peut pas nettoyer. Les valeurs d'en-têtes secrets (`Authorization`, `Cookie`, `*token*`, `api-key`…)
 sont masquées dans tous les cas, anonymisation ou non.
 
-Sans mot-clé suivi, l'`INDEX.md` du zip le dit explicitement : les lignes INFO courantes (requêtes et réponses d'un appel
-externe) sont du bruit, et la durée d'un appel réussi n'est pas mesurable. Il faut alors refaire l'export après une
-analyse avec des mots-clés (par exemple le nom du logger de l'appel, `LoggingHttpClient` pour les appels HTTP d'un
-client Java). `noise.md` et `noise-rare.md` peuvent être longs : l'index invite à les parcourir avec `grep`.
+#### Suivi automatique des loggers
+
+Deviner le bon mot-clé avant d'avoir lu les logs n'est pas réaliste. Après l'analyse, Log Splicer regarde donc quels
+**loggers apparaissent dans l'historique du thread** (hors ERROR) d'**au moins 2 incidents**, avec 2 à 500 messages
+classés en bruit (au-delà, c'est une tâche bavarde sans intérêt), jusqu'à **8 loggers**. Ce sont typiquement l'appel
+qui précède l'erreur (`LoggingHttpClient` : requête et réponse HTTP). Le fichier est alors **relu une seconde fois**,
+sans refaire l'analyse (quelques dixièmes de secondes de plus sur un log de 14 000 lignes ; environ le double de lecture
+pour un très gros fichier), pour suivre ces loggers sur **tout le log** : leurs appels réussis, qui n'ont aucun incident,
+sont ainsi datés et chronométrés (Δ thread). Les entrées s'appellent `logger:Nom`, sont marquées « automatique » dans
+l'`INDEX.md` et ne gardent que les niveaux INFO et en dessous (les WARN/ERROR du logger sont déjà dans `errors/`). Un
+logger déjà couvert par un mot-clé saisi n'est pas ajouté une seconde fois. Désactivable : case à cocher des options
+d'analyse, ou `--no-auto-track` en ligne de commande.
+
+Sans aucun suivi (rien de saisi, aucun logger retenu, ou suivi automatique désactivé), l'`INDEX.md` du zip le dit
+explicitement : les lignes INFO courantes (requêtes et réponses d'un appel externe) sont du bruit, et la durée d'un appel
+réussi n'est pas mesurable. Il faut alors refaire l'export après une analyse avec des mots-clés (par exemple le nom du
+logger de l'appel). `noise.md` et `noise-rare.md` peuvent être longs : l'index invite à les parcourir avec `grep`.
+
+L'historique du thread de chaque incident garde aussi, quand le message en a, les lignes de détail d'un appel (méthode,
+URL, en-têtes, statut de la réponse : `HTTP response: — détail : status code: 200`), sans les corps.
+
+### Groupes à origines mélangées
+
+Un groupe rassemble les incidents de même exception racine. Il arrive qu'ils viennent d'origines différentes : une tâche
+planifiée (`ThreadPoolTaskScheduler`) et la requête d'un utilisateur (`http-nio-exec`) peuvent échouer sur la même
+`HttpTimeoutException`. Quand une **seconde famille de threads compte au moins 2 incidents**, le groupe est signalé
+`⚠ origines mélangées` (rapport, résumé du groupe, tableau de l'`INDEX.md`) avec la répartition par famille ; la
+**périodicité** est alors calculée sur la famille dominante seulement (« toutes les 30,1 s, sur les 8 incidents du thread
+planifié »), et le délai requête → erreur ne porte que sur les incidents d'une requête HTTP. Les groupes ne sont pas
+scindés : une même panne vue par un thread isolé ne produit pas un groupe à un seul incident.
 
 ## Comment ça découpe
 

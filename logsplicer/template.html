@@ -577,7 +577,8 @@ function evLine(e, cls, off, mark) {
   return h('div', {class: 'ev' + (cls ? ' ' + cls : '')},
     h('span', {class: 'ln', text: 'L' + e.l, title: 'ligne ' + e.l + ' de ' + META.files[e.f].name}),
     h('span', {class: 'tm', text: hms(e.t) + '.' + String(e.t % 1000).padStart(3, '0')}, off ? h('span', {class: 'off', text: ' ' + off}) : null),
-    badge(e.lv), h('span', {class: 'ms'}, mark ? h('span', {class: 'pill req', text: mark}) : null, h('span', {class: 'lg', text: e.lg + ' '}), e.m));
+    badge(e.lv), h('span', {class: 'ms'}, mark ? h('span', {class: 'pill req', text: mark}) : null, h('span', {class: 'lg', text: e.lg + ' '}), e.m,
+      e.c && e.c.length ? h('span', {class: 'note', text: ' — ' + e.c.join(' · ')}) : null));
 }
 function rel(t, ref) { var d = ref - t; return (d >= 0 ? '−' : '+') + dur(Math.abs(d) / 1000); }
 /* Timeout annoncé dans le message ("20,000 milliseconds timeout") -> instant probable de l'appel */
@@ -601,7 +602,7 @@ function incText(inc) {
   if (ri) out.push('# requête ' + (inc.uri || '') + ' : début de l\'activité ' + fmtMs(inc.req.t) + ' (L' + inc.req.l + '), soit ' + ri.txt + ' avant l\'erreur'
     + (ri.wide != null ? ' ; même uri/session retrouvée plus haut dans le thread dès ' + fmtMs(inc.req.t0) + ' (L' + inc.req.l0 + ', ' + dur(ri.wide) + ' avant l\'erreur : probablement un appel précédent)' : ''));
   if (th) out.push('# timeout annoncé : ' + dur(th) + ' -> appel émis vers ' + fmtMs(inc.t - th * 1000));
-  inc.before.slice(-12).forEach(function(c){ out.push('# historique du thread ' + fmtMs(c.t) + ' (' + rel(c.t, inc.t) + ') ' + c.lv + ' ' + c.lg + ': ' + c.m); });
+  inc.before.slice(-12).forEach(function(c){ out.push('# historique du thread ' + fmtMs(c.t) + ' (' + rel(c.t, inc.t) + ') ' + c.lv + ' ' + c.lg + ': ' + c.m + (c.c && c.c.length ? ' [' + c.c.join(' ; ') + ']' : '')); });
   var seen = {};
   inc.ev.forEach(function(e){
     out.push('[' + fmtMs(e.t) + '] ' + e.lv + ' [' + e.th + '] ' + e.lf + ': ' + e.m + '   (' + fileTag(e.f) + 'L' + e.l + ')');
@@ -687,8 +688,9 @@ function groupMd(g) {
     '- Catégorie : ' + g.category + (g.tags.length ? ' (' + g.tags.join(', ') + ')' : ''),
     '- Première / dernière occurrence : ' + fmtFull(g.first) + ' / ' + fmtFull(g.last),
     '- Occurrences : ' + g.count + ' incident(s), ' + g.events + ' ligne(s) de log'];
-  if (g.periodic) L.push('- Périodique : toutes les ~' + g.periodic.every_s + ' s');
+  if (g.periodic) L.push('- Périodique : toutes les ~' + g.periodic.every_s + ' s' + (g.periodic.family ? ' (sur les ' + g.periodic.n + ' incidents du thread ' + g.periodic.family + ' seulement)' : ''));
   if (g.threads.length) L.push('- Threads : ' + g.threads.map(function(t){ return t[0]; }).join(', '));
+  if (g.mixed) L.push('- ⚠ Origines mélangées (même exception racine) : ' + g.mixed.families.map(function(f){ return f[0] + ' ×' + f[1]; }).join(' ; '));
   if (g.uris.length) L.push('- Requêtes : ' + g.uris.map(function(t){ return t[0]; }).join(', '));
   if (g.chain.length) L.push('- Exceptions : ' + g.chain.join(' ← '));
   if (g.incidents.length) L.push('', 'Premier incident :', '```', incText(g.incidents[0]).split('\n').slice(0, 60).join('\n'), '```');
@@ -701,7 +703,8 @@ function groupCard(g) {
   var meta = h('div', {class: 'grp-meta'},
     h('span', {text: fmt(g.first) + (g.last !== g.first ? ' → ' + fmt(g.last) : '')}),
     g.events > g.count ? h('span', {text: g.events + ' lignes'}) : null,
-    g.periodic ? h('span', {class: 'pill per', text: '⟳ toutes les ~' + dur(g.periodic.every_s), title: 'Se répète à intervalle régulier : probablement une tâche planifiée qui échoue en boucle'}) : null,
+    g.periodic ? h('span', {class: 'pill per', text: '⟳ toutes les ~' + dur(g.periodic.every_s), title: 'Se répète à intervalle régulier : probablement une tâche planifiée qui échoue en boucle' + (g.periodic.family ? ' (calculé sur les ' + g.periodic.n + ' incidents du thread ' + g.periodic.family + ' seulement)' : '')}) : null,
+    g.mixed ? h('span', {class: 'pill', text: '⚠ origines mélangées', title: 'Même exception racine mais familles de threads différentes : ' + g.mixed.families.map(function(f){ return f[0] + ' ×' + f[1]; }).join(' ; ')}) : null,
     g.boot ? h('span', {class: 'pill boot', text: g.boot === g.count ? 'au démarrage' : g.boot + ' au démarrage'}) : null,
     g.tags.map(function(t){ return h('span', {class: 'pill tag', text: t}); }));
   var head = h('div', {class: 'grp-h', tabindex: 0, role: 'button', 'aria-expanded': open ? 'true' : 'false'},
@@ -714,6 +717,7 @@ function groupCard(g) {
     if (g.chain.length) row('Chaîne d\'exceptions', h('div', {class: 'm', style: 'font-family:var(--mono);font-size:12px;overflow-wrap:anywhere'}, g.chain.map(function(c, i){ return h('div', null, (i ? '↳ causé par ' : '') + c); })));
     if (g.frames.length) row('Dans le code', ul(g.frames));
     if (g.where.length) row('Se manifeste par', ul(g.where.map(function(w){ return [w[2], w[1]]; })));
+    if (g.mixed) row('Origines mélangées', 'Ce groupe réunit des incidents de familles de threads différentes qui partagent la même exception racine (' + g.mixed.families.map(function(f){ return f[0] + ' × ' + f[1]; }).join(' ; ') + '). Ils n\'ont pas forcément la même cause : voir « Se manifeste par » et « Dans le code ». La périodicité ne concerne que le thread dominant, et le délai requête → erreur que les incidents d\'une requête HTTP.');
     if (g.req) {
       var a = g.req[0] / 1000, z = g.req[1] / 1000;
       row('Délai requête → erreur', (a === z || dur(a) === dur(z) ? dur(a) : dur(a) + ' à ' + dur(z)) + ' (sur ' + g.req[2] + ' incident' + (g.req[2] > 1 ? 's' : '') + ' où la requête est identifiée). Un délai constant évoque un timeout.'

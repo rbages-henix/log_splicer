@@ -202,6 +202,9 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
           <textarea id="o_track" spellcheck="false" placeholder="ai-test-case-generation&#10;re:timeout|timed out"></textarea>
           <small>Toutes les occurrences (tous niveaux) sont datées avec leur thread et leur ligne : onglet « Démarrages &amp; évènements notables » et, dans le dossier pour IA, <code>tracked/</code>.
             Texte sans tenir compte de la casse, ou <code>re:motif</code> pour une expression régulière. Propre à cette analyse, non mémorisé.</small></label>
+        <label class="wide" style="display:flex;align-items:flex-start;gap:8px"><input id="o_auto" type="checkbox" checked style="margin-top:3px;padding:0;flex:none">
+          <span>Suivre automatiquement les loggers vus avant les erreurs (appel HTTP, synchronisation…)
+            <small>Relit le fichier une seconde fois (un peu plus long) pour dater aussi les appels réussis, dont la durée n'apparaît pas autrement : <code>tracked/</code> du dossier pour IA, onglet « Démarrages &amp; évènements notables ». Mémorisé.</small></span></label>
         <label>Écart max d'une chaîne d'erreurs (s)<input id="o_gap" type="number" min="0" step="0.5"></label>
         <label>Contexte après l'erreur (s)<input id="o_context" type="number" min="0" step="1"></label>
         <label>Historique du thread avant l'erreur (min)<input id="o_history_min" type="number" min="0" step="1"></label>
@@ -397,8 +400,10 @@ var OPT_IDS = ['gap', 'context', 'history_min', 'history_events', 'max_incidents
 (function(){
   var saved = LS.get('logsplicer:app:opts', {});
   OPT_IDS.forEach(function(k){ $('#o_' + k).value = saved[k] != null ? saved[k] : OPT[k]; });
+  $('#o_auto').checked = saved.auto !== false;
   $('#opts').addEventListener('input', function(){
-    var o = {}; OPT_IDS.forEach(function(k){ o[k] = $('#o_' + k).value; }); LS.set('logsplicer:app:opts', o);
+    var o = {}; OPT_IDS.forEach(function(k){ o[k] = $('#o_' + k).value; }); o.auto = $('#o_auto').checked;
+    LS.set('logsplicer:app:opts', o);
   });
 })();
 function readParams(){
@@ -408,6 +413,7 @@ function readParams(){
   if ($('#o_until').value) p.until = $('#o_until').value;
   var tk = $('#o_track').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
   if (tk.length) p.track = tk;
+  p.auto_track = $('#o_auto').checked;
   return p;
 }
 

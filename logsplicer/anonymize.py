@@ -412,8 +412,10 @@ class Anonymizer:
             files.append(f)
         m["files"] = files
         params = m.get("params")
-        if isinstance(params, dict) and params.get("track"):       # mots-clés saisis par l'utilisateur : peuvent citer le client
-            m["params"] = dict(params, track=[self.scrub(str(k)) for k in params["track"]])
+        if isinstance(params, dict) and (params.get("track") or params.get("auto_track")):
+            # mots-clés saisis par l'utilisateur (peuvent citer le client) et loggers suivis automatiquement
+            m["params"] = dict(params, **{k: [self.scrub(str(x)) for x in params[k]]
+                                          for k in ("track", "auto_track") if params.get(k)})
         m["rules_extra"] = None                        # chemin local : jamais exporté
         m["anonymized"] = {"categories": sorted(self.cats, key=CATEGORY_KEYS.index), "terms": len(self.terms),
                            "at": time.strftime("%Y-%m-%d %H:%M:%S")}

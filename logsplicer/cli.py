@@ -36,6 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="mot-clé à suivre (répétable, 20 max) : toutes ses occurrences, quel que soit le niveau, sont "
                          "datées (heure, ligne, thread) dans les évènements notables ; texte sans casse, ou « re:MOTIF » "
                          "pour une expression régulière. Ex. : --track ai-test-case-generation")
+    ap.add_argument("--no-auto-track", action="store_true",
+                    help="ne pas suivre automatiquement les loggers vus avant les erreurs (appel HTTP, etc.) : ce suivi "
+                         "relit le fichier une seconde fois (un peu plus long) pour dater aussi les appels réussis")
     ap.add_argument("--gap", type=float, default=2.0, metavar="SEC",
                     help="écart max (s) entre deux erreurs d'un même thread pour former un incident (défaut 2)")
     ap.add_argument("--context", type=float, default=3.0, metavar="SEC",
@@ -120,7 +123,7 @@ def main(argv=None) -> int:
         result = run_analysis(files, gap=args.gap, context=args.context, history_min=args.history,
                               history_events=args.history_events, max_incidents=args.max_incidents,
                               since=args.since, until=args.until, rules_path=args.rules, fmt=args.format,
-                              encoding=args.encoding, track=args.track)
+                              encoding=args.encoding, track=args.track, auto_track=not args.no_auto_track)
     except (FileNotFoundError, ValueError, OSError, Cancelled) as e:      # json.JSONDecodeError est un ValueError
         print(f"Erreur : {e}", file=sys.stderr)
         return 2

@@ -141,7 +141,11 @@ class App:
             if not isinstance(tr, list):
                 raise ValueError("Liste de mots-clés attendue.")
             clean["track"] = parse_track(tr)            # ValueError (motif invalide, trop de mots-clés) => requête refusée
-        names = [os.path.basename(p) for p in paths]
+        if "auto_track" in params:
+            if not isinstance(params["auto_track"], bool):
+                raise ValueError("Paramètre invalide : auto_track")
+            clean["auto_track"] = params["auto_track"]
+        names =[os.path.basename(p) for p in paths]
         name = title or (names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else ""))
         job = Job(uuid.uuid4().hex[:10], name)
         self.jobs[job.id] = job

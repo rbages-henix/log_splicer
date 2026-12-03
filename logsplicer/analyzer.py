@@ -47,6 +47,9 @@ MAX_TRACK = 20                  # mots-clés à suivre
 TRACK_KEEP = 200                # occurrences conservées par mot-clé : les 200 premières et les 200 dernières
 NOISE_OCC = 20                  # un message de bruit d'au plus 20 occurrences garde la date de chacune
 BURST_GAP_MS = 30000            # silence au-delà duquel deux traces d'un thread ne sont plus la même salve d'activité
+AUTO_TRACK_MAX = 8              # loggers suivis automatiquement
+AUTO_MIN_HISTORIES = 2          # ... vus dans l'historique d'au moins 2 incidents
+AUTO_NOISE_MIN, AUTO_NOISE_MAX = 2, 500   # ... avec 2 à 500 occurrences en bruit (au-delà : tâche bavarde, sans intérêt)
 
 
 def parse_track(items) -> List[str]:
@@ -97,11 +100,96 @@ def _track_detail(ev) -> List[str]:
     return out
 
 
+def _track_item(kw: str, rx=None, auto: bool = False) -> dict:
+    return {"kw": kw, "rx": rx, "count": 0, "head": [], "tail": collections.deque(maxlen=TRACK_KEEP), "auto": auto}
+
+
 def _compile_track(items) -> List[dict]:
     out = []
     for s in parse_track(items):
         rx = re.compile(s[3:].strip() if s.lower().startswith("re:") else re.escape(s), re.I)
-        out.append({"kw": s, "rx": rx, "count": 0, "head": [], "tail": collections.deque(maxlen=TRACK_KEEP)})
+        out.append(_track_item(s, rx))
+    return out
+
+
+class TrackSet:
+    """Évènements à suivre : des mots-clés (texte ou « re:motif », cherchés dans le logger, le message et le MDC) et/ou
+    des loggers entiers (suivi automatique, voir suggest_loggers). Chaque entrée garde ses TRACK_KEEP premières et
+    dernières occurrences, tous niveaux confondus, avec le thread pour dater et chronométrer."""
+
+    def __init__(self, keywords=(), loggers=()):
+        self.items = _compile_track(keywords)
+        self.textual = list(self.items)
+        self.by_logger: Dict[str, dict] = {}
+        for name in loggers:
+            it = _track_item("logger:" + name, None, True)
+            self.items.append(it)
+            self.by_logger[name] = it
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    def check(self, ev: Event, run_id: int = 0) -> None:
+        hits = []
+        if self.textual:
+            text = f"{ev.logger} {ev.msg} {ev.mdc}"
+            hits = [t for t in self.textual if t["rx"].search(text)]
+        if self.by_logger and ev.level != "ERROR" and ev.level != "WARN":
+            # loggers suivis automatiquement : on ne garde que ce qui n'est pas un incident (INFO et en dessous)
+            it = self.by_logger.get(_short(ev.logger))
+            if it is not None:
+                hits.append(it)
+        if not hits:
+            return
+        detail = _track_detail(ev)
+        for t in hits:
+            t["count"] += 1
+            d = {"t": ev.ts, "l": ev.line, "f": ev.file, "lv": ev.level, "lg": _short(ev.logger),
+                 "m": ev.msg[:600], "x": ev.mdc[:160], "run": run_id, "th": ev.thread}
+            if detail:
+                d["c"] = detail
+            if len(t["head"]) < TRACK_KEEP:
+                t["head"].append(d)
+            else:
+                t["tail"].append(d)
+
+    def result(self):
+        """(résumé par entrée, évènements datés étiquetés « Suivi : … »)."""
+        tracked, events = [], []
+        for t in self.items:
+            evs = t["head"] + list(t["tail"])
+            row = {"kw": t["kw"], "count": t["count"], "omitted": t["count"] - len(evs)}
+            if t["auto"]:
+                row["auto"] = True
+            tracked.append(row)
+            events += [dict(e, label="Suivi : " + t["kw"]) for e in evs]
+        return tracked, events
+
+
+def suggest_loggers(res: dict, user_track=()) -> List[str]:
+    """Loggers à suivre automatiquement : ceux qui apparaissent (hors ERROR) dans l'historique du thread d'au moins
+    AUTO_MIN_HISTORIES incidents, et dont les messages sont classés en bruit sans être trop bavards (AUTO_NOISE_MIN à
+    AUTO_NOISE_MAX occurrences). Ce sont typiquement l'appel qui a précédé l'erreur (requête HTTP…) : leurs occurrences
+    réussies, sans incident, ne figurent nulle part ailleurs. Les loggers déjà couverts par un mot-clé saisi sont écartés."""
+    hist: collections.Counter = collections.Counter()
+    for g in res.get("groups", []):
+        for inc in g.get("incidents", []):
+            hist.update({c["lg"] for c in inc.get("before") or [] if c.get("lv") != "ERROR" and c.get("lg")})
+    noise: collections.Counter = collections.Counter()
+    for n in res.get("noise", []):
+        noise[n.get("logger")] += n.get("count", 0)
+    mine = _compile_track(user_track)
+    out: List[str] = []
+    for lg, h in sorted(hist.items(), key=lambda x: (-x[1], x[0])):
+        if h < AUTO_MIN_HISTORIES:
+            break
+        if not AUTO_NOISE_MIN <= noise.get(lg, 0) <= AUTO_NOISE_MAX:
+            continue
+        if any(t["rx"].search(lg) for t in mine):
+            continue
+        out.append(lg)
+        if len(out) >= AUTO_TRACK_MAX:
+            break
     return out
 
 
@@ -270,6 +358,24 @@ def detect_periodic(ts_ms: List[int]) -> Optional[dict]:
     return None
 
 
+MIXED_MIN = 2           # une seconde famille de thread doit compter au moins 2 incidents pour parler d'origines mélangées
+
+
+def _mixed_origins(g):
+    """Sous une même exception racine, un groupe peut réunir des incidents d'origines différentes : une tâche planifiée
+    et la requête d'un utilisateur, par exemple (familles de threads distinctes). La périodicité d'un tel mélange n'a pas
+    de sens : on la calcule sur la famille dominante seulement et on signale le mélange.
+    Renvoie (mixed ou None, periodic ou None)."""
+    fams = g.threads.most_common()
+    if len(fams) >= 2 and fams[1][1] >= MIXED_MIN:
+        dom = fams[0][0]
+        per = detect_periodic(g.ts_fam.get(dom, []))
+        if per:
+            per = dict(per, family=dom, n=fams[0][1])
+        return {"dominant": dom, "families": [[n, c] for n, c in fams[:5]]}, per
+    return None, detect_periodic(g.ts)
+
+
 # --------------------------------------------------------------------------- #
 # Structures
 # --------------------------------------------------------------------------- #
@@ -326,7 +432,7 @@ class Incident:
 class Group:
     __slots__ = ("key", "title", "level", "category", "tags", "count", "events", "first", "last", "where",
                  "where_sample", "threads", "uris", "users", "clients", "runs", "boot", "minutes", "ts",
-                 "head", "tail", "frames", "chain", "kind", "req_n", "req_min", "req_max", "req_wide")
+                 "head", "tail", "frames", "chain", "kind", "req_n", "req_min", "req_max", "req_wide", "ts_fam")
 
     def __init__(self, key, title, kind):
         self.key, self.title, self.kind = key, title, kind
@@ -347,11 +453,12 @@ class Group:
         self.boot = 0
         self.minutes = collections.Counter()
         self.ts: List[int] = []
+        self.ts_fam: Dict[str, List[int]] = {}   # idem par famille de thread (pour la périodicité d'un groupe mélangé)
         self.head: List[dict] = []
         self.tail = collections.deque()
         self.frames = collections.Counter()
         self.chain: List[str] = []
-        self.req_n = 0                      # incidents dont la requête d'origine est identifiée
+        self.req_n = 0                     # incidents dont la requête d'origine est identifiée
         self.req_min = self.req_max = None  # délai (ms) entre le début de la dernière salve de la requête et l'erreur
         self.req_wide = None                # délai (ms) le plus long jusqu'à une trace plus ancienne du même uri/session
 
@@ -411,7 +518,7 @@ class Analyzer:
         self.incident_seq = 0
         self.problem_events = 0
         self.noise_events = 0
-        self.track = _compile_track(self.p.track)
+        self.track = TrackSet(self.p.track)
 
     # ----------------------------------------------------------------- entrée
     def feed(self, ev: Event) -> None:
@@ -431,7 +538,7 @@ class Analyzer:
         if self.rules.markers is not None:
             self._markers(ev)
         if self.track:
-            self._check_track(ev)
+            self.track.check(ev, self.run_id)
         if ev.ts - self._last_flush > 500:
             self._flush_due(ev.ts)
 
@@ -544,30 +651,12 @@ class Analyzer:
                                          "th": ev.thread})
                 return
 
-    def _check_track(self, ev: Event) -> None:
-        """Mots-clés à suivre : tout évènement (quel que soit son niveau) dont le logger, le message ou le contexte MDC
-        contient un mot-clé est conservé (première ligne, plus les quelques lignes d'en-tête qui la suivent), avec son
-        thread, pour dater et chronométrer."""
-        text = f"{ev.logger} {ev.msg} {ev.mdc}"
-        detail = None
-        for t in self.track:
-            if t["rx"].search(text):
-                t["count"] += 1
-                d = {"t": ev.ts, "l": ev.line, "f": ev.file, "lv": ev.level, "lg": _short(ev.logger),
-                     "m": ev.msg[:600], "x": ev.mdc[:160], "run": self.run_id, "th": ev.thread}
-                if detail is None:
-                    detail = _track_detail(ev)
-                if detail:
-                    d["c"] = detail
-                if len(t["head"]) < TRACK_KEEP:
-                    t["head"].append(d)
-                else:
-                    t["tail"].append(d)
-
     # ----------------------------------------------------------------- contexte
     @staticmethod
     def _ctx(ev: Event) -> tuple:
-        return (ev.ts, ev.line, ev.file, ev.level, _short(ev.logger), ev.msg[:300], ev.mdc[:160])
+        # dernier élément : lignes de détail (méthode, URL, en-têtes d'un appel HTTP…) quand le message en a, sinon None
+        return (ev.ts, ev.line, ev.file, ev.level, _short(ev.logger), ev.msg[:300], ev.mdc[:160],
+                _track_detail(ev) if ev.cont else None)
 
     def _remember(self, ev: Event) -> None:
         dq = self.recent.get(ev.thread)
@@ -676,9 +765,15 @@ class Analyzer:
         g.runs[inc.run] += 1
         if inc.phase == "boot":
             g.boot += 1
-        g.threads[norm_thread(inc.thread)] += 1
+        fam = norm_thread(inc.thread)
+        g.threads[fam] += 1
+        fts = g.ts_fam.get(fam)
+        if fts is None and len(g.ts_fam) < 12:
+            fts = g.ts_fam[fam] = []
+        if fts is not None and len(fts) < 3000:
+            fts.append(inc.first_ts)
 
-        wk = f"{_short(head.logger)} — {norm(head.msg)[:160]}"
+        wk =f"{_short(head.logger)} — {norm(head.msg)[:160]}"
         g.where[wk] += 1
         g.where_sample.setdefault(wk, head.msg[:300])
         mdc = {}
@@ -732,7 +827,10 @@ class Analyzer:
             events.append({"l": e.line, "f": e.file, "t": e.ts, "lv": e.level, "lg": _short(e.logger), "lf": e.logger,
                            "m": e.msg[:self.p.max_msg], "s": sid, "th": e.thread})
         def cx(c):
-            return {"t": c[0], "l": c[1], "f": c[2], "lv": c[3], "lg": c[4], "m": c[5]}
+            d = {"t": c[0], "l": c[1], "f": c[2], "lv": c[3], "lg": c[4], "m": c[5]}
+            if len(c) > 7 and c[7]:
+                d["c"] = c[7]
+            return d
         return {"id": self.incident_seq, "t": inc.first_ts, "t2": inc.last_ts, "lv": level, "run": inc.run,
                 "ph": inc.phase, "th": inc.thread, "uri": mdc.get("uri"), "user": mdc.get("user"),
                 "client": mdc.get("client"), "n": len(inc.events) + inc.dropped, "ev": events,
@@ -814,10 +912,11 @@ class Analyzer:
             seen = {x["id"] for x in inc}
             inc += [x for x in g.tail if x["id"] not in seen]
             inc.sort(key=lambda x: x["t"])
+            mixed, periodic = _mixed_origins(g)
             groups_out.append({
                 "id": f"g{i}", "key": g.key, "title": g.title, "level": g.level, "category": g.category,
                 "tags": g.tags, "kind": g.kind, "count": g.count, "events": g.events, "first": g.first, "last": g.last,
-                "periodic": detect_periodic(g.ts), "hist": hist_from_minutes(g.minutes),
+                "periodic": periodic, "mixed": mixed, "hist": hist_from_minutes(g.minutes),
                 "where": [[k, c, g.where_sample.get(k, k)] for k, c in g.where.most_common(8)],
                 "threads": g.threads.most_common(5), "uris": g.uris.most_common(5), "users": g.users.most_common(5),
                 "clients": g.clients.most_common(5), "runs": sorted(g.runs.items()), "boot": g.boot,
@@ -830,11 +929,7 @@ class Analyzer:
         noise_out = self._noise_out()
         used = {e["s"] for g in groups_out for i in g["incidents"] for e in i["ev"] if e["s"]}
         stacks = {k: v for k, v in self.stacks.items() if k in used}
-        tracked, track_events = [], []
-        for t in self.track:
-            evs = t["head"] + list(t["tail"])
-            tracked.append({"kw": t["kw"], "count": t["count"], "omitted": t["count"] - len(evs)})
-            track_events += [dict(e, label="Suivi : " + t["kw"]) for e in evs]
+        tracked, track_events = self.track.result()
         # les évènements suivis rejoignent la liste des notables (onglet « Démarrages & évènements notables »)
         notable = sorted(self.notable + track_events, key=lambda x: (x["t"], x["l"])) if track_events else self.notable
         return {
