@@ -32,8 +32,14 @@ dédiée (Edge/Chrome en mode « app », sinon le navigateur par défaut).
    mémorisées (sauf les mots-clés, propres à chaque analyse).
 3. **Analyser** : barre de progression avec bouton *Annuler*, puis le rapport s'affiche.
 4. **Analyses récentes** : chaque analyse est conservée (compressée) et se rouvre en un clic, sans relire le log ;
+   **Renommer** (dans la liste, ou dans la barre du rapport) change son nom sans toucher à l'analyse ni au log ;
    **Exporter…** produit le rapport HTML autonome à joindre à un ticket, avec une option
    **Anonymiser le contenu avant l'export** (voir plus bas).
+   Le **nom du fichier** d'export est modifiable dans la fenêtre ; il est proposé à partir du nom de l'analyse
+   (sans l'extension `.log`, avec `-anonymise` en plus si l'anonymisation est cochée). Dans Edge et Chrome, une fenêtre
+   **« Enregistrer sous »** s'ouvre ensuite pour choisir **le dossier** (le dernier utilisé est retenu) et ajuster encore le nom ;
+   annuler cette fenêtre n'exporte rien. Les autres navigateurs téléchargent directement dans leur dossier habituel. Pour un
+   dossier pour IA, le dossier racine du zip reprend le nom retenu.
 5. **Règles…** (en haut) : éditeur des règles personnalisées (catégories, bruit, évènements notables), avec un
    exemple et la consultation des règles par défaut. Elles s'appliquent aux **prochaines** analyses.
 6. **Quitter** arrête le serveur local ; fermer la fenêtre l'arrête aussi au bout de quelques secondes.
@@ -116,7 +122,10 @@ niveaux, avec le décalage `−60 s`), les 6 derniers d'abord, puis *Remonter pl
 Dans l'application : **Exporter…** → case *Anonymiser le contenu avant l'export*. En ligne de commande :
 `--anonymize` (+ `--anon-categories ips,users`, `--anon-term TERME`, `--anon-terms-file FICHIER`, `--anon-map FICHIER`).
 Seule la **copie exportée** est anonymisée : le rapport affiché dans l'application reste intact. Le fichier exporté
-porte un bandeau « Rapport anonymisé » et un nom neutre (`rapport-anonymise-AAAAMMJJ.splice.html`, jamais le titre de l'analyse).
+porte un bandeau « Rapport anonymisé ». **Attention au nom du fichier** : l'application le propose à partir du nom de
+l'analyse, qui n'est pas anonymisé (c'est vous qui l'avez saisi) ; un avertissement s'affiche quand l'anonymisation est
+cochée, à vous de le modifier s'il cite le client. Sans nom fourni (appel direct à l'API), le nom reste neutre
+(`rapport-anonymise-AAAAMMJJ.splice.html`, jamais le titre de l'analyse).
 
 | Catégorie (cochable) | Ce qui est masqué | Remplacé par |
 |---|---|---|
@@ -191,7 +200,8 @@ Chaque fichier est court et autonome (la médiane fait ~1 Ko), les chemins sont 
 caractères), les heures et numéros de ligne (`L13172`) sont ceux du log d'origine pour que les conclusions restent
 vérifiables. Le texte du ticket, s'il est fourni, passe par **le même anonymiseur** que les logs : un utilisateur ou une IP
 cités dans le ticket gardent le même pseudonyme dans les fichiers. La **table de correspondance n'est jamais incluse** dans
-le zip. Le nom du zip et du dossier racine sont neutres quand l'export est anonymisé (`log-splicer-anonymise-AAAAMMJJ`).
+le zip. Le nom du zip et du dossier racine suivent le nom choisi dans la fenêtre d'export (voir l'avertissement ci-dessus pour
+un export anonymisé) ; sans nom fourni, ils sont neutres quand l'export est anonymisé (`log-splicer-anonymise-AAAAMMJJ`).
 
 Utilisation avec un agent qui a accès aux fichiers (Claude Code, Cowork…) : décompresser, ouvrir le dossier, lui donner le
 ticket et lui demander de **commencer par `INDEX.md`**. Sans accès aux fichiers (simple chat), `INDEX.md` suffit déjà pour

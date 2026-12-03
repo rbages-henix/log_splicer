@@ -25,6 +25,18 @@ EXAMPLE_RULES = """{
 """
 
 
+MAX_TITLE_CHARS = 200
+
+
+def clean_title(value) -> str:
+    """Nom d'analyse nettoyé : une seule ligne, espaces normalisés, 200 caractères au plus. Chaîne vide si rien d'exploitable."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Nom invalide.")
+    return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", value)).strip()[:MAX_TITLE_CHARS].strip()
+
+
 def default_data_dir() -> str:
     base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
     return os.path.join(base, "LogSplicer")
@@ -92,6 +104,24 @@ class Store:
                 return json.load(f)
         except (OSError, ValueError):
             return None
+
+    def rename(self, aid: str, title: str) -> Optional[dict]:
+        """Change le nom d'une analyse (seul le fichier de métadonnées est réécrit). Renvoie les métadonnées à jour,
+        None si l'analyse n'existe pas. Lève ValueError si le nom est vide."""
+        title = clean_title(title)
+        if not title:
+            raise ValueError("Le nom de l'analyse ne peut pas être vide.")
+        with self.lock:
+            meta = self.meta(aid)
+            if meta is None:
+                return None
+            meta["title"] = title
+            path = os.path.join(self.analyses_dir, aid + ".meta.json")
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:           # écriture complète puis remplacement : jamais de méta tronquée
+                json.dump(meta, f, ensure_ascii=False)
+            os.replace(tmp, path)
+            return meta
 
     def delete(self, aid: str) -> bool:
         if not self._valid_id(aid):

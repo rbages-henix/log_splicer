@@ -15,12 +15,13 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import __version__
 from .analyzer import load_rules, parse_track
@@ -29,15 +30,42 @@ from .export_tree import zip_bytes
 from .parser import Cancelled
 from .report import render_html
 from .service import run_analysis
-from .store import EXAMPLE_RULES, Store
+from .store import EXAMPLE_RULES, Store, clean_title
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PREFERRED_PORT = 47821                 # port stable => le navigateur retrouve ses préférences (thème...)
 MAX_TICKET_CHARS = 200_000             # texte de ticket joint à l'export « dossier pour IA »
+MAX_NAME_CHARS = 120                   # nom de fichier d'export (sans extension)
+EXPORT_EXTS = (".splice.html", ".html", ".zip")
 PARAM_LIMITS = {                       # nom -> (type, min, max)
     "gap": (float, 0.0, 600.0), "context": (float, 0.0, 600.0), "history_min": (float, 0.0, 1440.0),
     "history_events": (int, 1, 500), "max_incidents": (int, 1, 500),
 }
+
+
+def export_name(value) -> str:
+    """Nom d'export choisi par l'utilisateur, sans extension et sans caractère interdit dans un nom de fichier Windows.
+    Chaîne vide si rien d'exploitable (l'appelant retombe alors sur le nom par défaut)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Nom de fichier invalide.")
+    t = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]+', "_", re.sub(r"\s+", " ", value)).strip()
+    for ext in EXPORT_EXTS:                                    # « rapport.zip » saisi à la main => « rapport »
+        if t.lower().endswith(ext):
+            t = t[: -len(ext)]
+            break
+    return t.strip(". ")[:MAX_NAME_CHARS].strip(". ")
+
+
+def content_disposition(fname: str) -> str:
+    """En-tête de téléchargement valable quels que soient les caractères du nom : les en-têtes HTTP du serveur sont codés
+    en latin-1 (un titre en cyrillique ou avec un « œ » ferait échouer l'envoi), d'où le repli ASCII + `filename*` (RFC 5987)."""
+    ascii_name = unicodedata.normalize("NFKD", fname).encode("ascii", "ignore").decode()
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", ascii_name).strip()
+    if not ascii_name or ascii_name.startswith("."):           # nom entièrement non ASCII : il ne reste que l'extension
+        ascii_name = "export" + ascii_name
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(fname, safe='')}"
 
 
 class Job:
@@ -145,8 +173,8 @@ class App:
             if not isinstance(params["auto_track"], bool):
                 raise ValueError("Paramètre invalide : auto_track")
             clean["auto_track"] = params["auto_track"]
-        names =[os.path.basename(p) for p in paths]
-        name = title or (names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else ""))
+        names = [os.path.basename(p) for p in paths]
+        name = clean_title(title) or clean_title(names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else "")) or "Analyse"
         job = Job(uuid.uuid4().hex[:10], name)
         self.jobs[job.id] = job
         threading.Thread(target=self._run, args=(job, paths, clean, cleanup), daemon=True).start()
@@ -382,7 +410,7 @@ def make_handler(app: App):
                 return self._json({"files": files})
             if method == "POST" and path == "/api/analyze":
                 b = self._body_json()
-                job = app.start_job(b.get("sources") or [], b.get("params") or {}, (b.get("title") or "").strip() or None)
+                job = app.start_job(b.get("sources") or [], b.get("params") or {}, clean_title(b.get("title")) or None)
                 return self._json({"job": job.id})
 
             m = re.fullmatch(r"/api/job/([0-9a-f]+)(/cancel)?", path)
@@ -400,6 +428,15 @@ def make_handler(app: App):
             m = re.fullmatch(r"/api/analysis/([0-9a-z-]+)", path)
             if m and method == "DELETE":
                 return self._json({"ok": store.delete(m.group(1))})
+            m = re.fullmatch(r"/api/analysis/([0-9a-z-]+)/rename", path)
+            if m and method == "POST":                                  # renommer une analyse (le log d'origine n'est pas touché)
+                title = self._body_json().get("title")
+                if not isinstance(title, str):
+                    raise ValueError("Nom attendu.")
+                meta = store.rename(m.group(1), title)                  # ValueError si vide
+                if meta is None:
+                    return self._err(404, "Analyse introuvable.")
+                return self._json({"ok": True, "analysis": meta})
             if method == "GET" and path == "/api/anon":
                 return self._json({"settings": store.anon_settings(), "categories": CATEGORIES})
             if method == "PUT" and path == "/api/anon":                 # enregistre les réglages sans exporter
@@ -431,30 +468,38 @@ def make_handler(app: App):
                 return self._json(rep)
             m = re.fullmatch(r"/report/([0-9a-z-]+)/export", path)
             if m and method == "POST":                                  # export HTML, éventuellement anonymisé
-                got = self._export_data(m.group(1), self._body_json())
+                b = self._body_json()
+                chosen = export_name(b.get("name"))                     # nom choisi dans l'interface (facultatif)
+                got = self._export_data(m.group(1), b)
                 if got is None:
                     return self._err(404, "Analyse introuvable.")
                 result, anon, _ticket = got
-                if anon:
+                if chosen:
+                    fname = chosen + ".splice.html"
+                elif anon:      # sans nom explicite, un export anonymisé n'emprunte rien au titre de l'analyse (client, ticket…)
                     fname = "rapport-anonymise-" + time.strftime("%Y%m%d") + ".splice.html"
                 else:
                     meta = store.meta(m.group(1)) or {}
                     fname = re.sub(r"[^\w.-]+", "_", meta.get("title", "rapport")) + ".splice.html"
                 return self._send(200, render_html(result, app=None).encode("utf-8"), "text/html; charset=utf-8",
-                                  {"Content-Disposition": f'attachment; filename="{fname}"'})
+                                  {"Content-Disposition": content_disposition(fname)})
             m = re.fullmatch(r"/report/([0-9a-z-]+)/export-tree", path)
             if m and method == "POST":                                  # export « dossier pour IA » (zip), éventuellement anonymisé
-                got = self._export_data(m.group(1), self._body_json())
+                b = self._body_json()
+                chosen = export_name(b.get("name"))
+                got = self._export_data(m.group(1), b)
                 if got is None:
                     return self._err(404, "Analyse introuvable.")
                 result, anon, ticket = got
-                if anon:
+                if chosen:                                              # le dossier racine du zip suit le nom du fichier
+                    base = chosen
+                elif anon:
                     base = "log-splicer-anonymise-" + time.strftime("%Y%m%d")
                 else:
                     meta = store.meta(m.group(1)) or {}
                     base = re.sub(r"[^\w.-]+", "_", meta.get("title", "analyse")) + "-arbo"
                 return self._send(200, zip_bytes(result, ticket, base), "application/zip",
-                                  {"Content-Disposition": f'attachment; filename="{base}.zip"'})
+                                  {"Content-Disposition": content_disposition(base + ".zip")})
             m = re.fullmatch(r"/report/([0-9a-z-]+)(/download)?", path)
             if m and method == "GET":
                 result = store.load(m.group(1))
@@ -466,7 +511,7 @@ def make_handler(app: App):
                 if m.group(2):
                     meta = store.meta(m.group(1)) or {}
                     fname = re.sub(r"[^\w.-]+", "_", meta.get("title", "rapport")) + ".splice.html"
-                    extra = {"Content-Disposition": f'attachment; filename="{fname}"'}
+                    extra = {"Content-Disposition": content_disposition(fname)}
                 return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", extra)
 
             if path == "/api/muted":

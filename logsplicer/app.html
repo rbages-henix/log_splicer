@@ -117,6 +117,7 @@ a.btn{text-decoration:none;display:inline-block}
 .arow .t:hover{text-decoration:underline}
 .arow .mt{color:var(--ink2);font-size:12px;grid-column:1}
 .arow .ac{grid-row:1/3;grid-column:2;display:flex;gap:6px}
+@media (max-width:620px){.arow{grid-template-columns:minmax(0,1fr)}.arow .ac{grid-row:auto;grid-column:1;flex-wrap:wrap}}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
 .chip{font-size:12px;border-radius:999px;padding:1px 9px;border:1px solid var(--ring);background:var(--hover);font-variant-numeric:tabular-nums}
 .chip.err{background:var(--err-bg);color:var(--err-ink);border-color:transparent}
@@ -147,6 +148,13 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
 .fmt .chk{align-items:flex-start}
 .fmt small{display:block;color:var(--ink2);font-size:12.5px;font-weight:400}
 .fmt input{margin-top:3px}
+.nmf{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin:2px 0 8px;font-size:12.5px;color:var(--ink2)}
+.nmf input{width:100%;border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:6px 8px;color:var(--ink);font-size:13.5px}
+.nmf .note{margin:0}
+.nmrow{display:flex;align-items:center;gap:6px}
+.nmrow input{flex:1;min-width:0;width:auto}
+.nmrow .ext{color:var(--ink2);white-space:nowrap;font:12.5px var(--mono)}
+#renameDlg{width:min(520px,94vw)}
 #treeBox{margin:2px 0 8px}
 #treeWarn{margin:0 0 8px}
 .cats{display:grid;gap:7px;margin:6px 0 12px}
@@ -240,6 +248,7 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
   <div class="rbar">
     <button class="btn" id="backBtn">← Nouvelle analyse</button>
     <span class="rt" id="rTitle"></span><span class="rm" id="rMeta"></span>
+    <button class="btn sm ghost" id="renBtn" title="Renommer cette analyse">Renommer…</button>
     <span class="grow"></span>
     <label class="sw" title="Les boutons « Copier » du rapport anonymisent le texte copié, avec les catégories et termes de l'export (mêmes pseudonymes). La sélection manuelle à la souris n'est pas concernée.">
       <input type="checkbox" id="copyAnon"><span>Copie anonymisée</span></label>
@@ -258,6 +267,12 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
       <label class="chk"><input type="radio" name="fmt" id="fmtTree" value="tree">
         <span><b>Dossier pour IA (zip)</b><small>Arborescence de petits fichiers Markdown : <code>INDEX.md</code>, un dossier par catégorie et par groupe d'erreurs,
           incidents avec l'historique de leur thread, piles, chronologie, bruit. Une IA y retrouve les éléments pertinents d'un ticket sans tout lire.</small></span></label>
+    </div>
+    <div class="nmf">
+      <label for="exportName">Nom du fichier</label>
+      <div class="nmrow"><input id="exportName" type="text" maxlength="120" autocomplete="off" spellcheck="false"><span class="ext" id="exportExt">.zip</span></div>
+      <p class="note" id="nameWarn" hidden></p>
+      <p class="note" id="saveHint"></p>
     </div>
     <div id="treeBox" hidden>
       <label class="tl">Texte du ticket (facultatif)
@@ -293,6 +308,23 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
+
+<dialog id="renameDlg" aria-labelledby="renameTitle">
+  <form id="renameForm">
+    <div class="dh"><h2 id="renameTitle">Renommer l'analyse</h2></div>
+    <div class="db">
+      <label class="nmf" for="renameName">Nom de l'analyse
+        <input id="renameName" type="text" maxlength="200" autocomplete="off"></label>
+      <p class="note">Ce nom s'affiche dans la liste des analyses et sert de nom par défaut aux exports. Le fichier de logs d'origine n'est pas touché.</p>
+      <div class="alert err" id="renameErr" hidden role="alert"></div>
+    </div>
+    <div class="df">
+      <span class="grow"></span>
+      <button class="btn" id="renameCancel" type="button">Annuler</button>
+      <button class="btn primary" id="renameOk" type="submit">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="rulesDlg" aria-labelledby="rulesTitle">
   <div class="dh"><h2 id="rulesTitle">Règles personnalisées</h2>
@@ -561,6 +593,7 @@ $('#cancelBtn').addEventListener('click', function(){
 
 /* ------------------------------------------------------------------ analyses récentes + routage */
 var analyses = [];
+function findAnalysis(id){ return analyses.filter(function(x){ return x.id === id; })[0]; }
 function loadAnalyses(){ return api('GET', '/api/analyses').then(function(r){ analyses = r.analyses || []; renderRecent(); }, function(){}); }
 function renderRecent(){
   var box = $('#recent'); box.replaceChildren();
@@ -576,8 +609,35 @@ function renderRecent(){
         h('span', {class: 'chip', text: a.noise + ' bruit'}), a.runs ? h('span', {class: 'chip', text: plural(a.runs, 'démarrage')}) : null),
       h('div', {class: 'ac'},
         h('button', {class: 'btn sm', text: 'Ouvrir', onclick: function(){ location.hash = '#/report/' + a.id; }}),
+        h('button', {class: 'btn sm', text: 'Renommer', 'aria-label': 'Renommer ' + a.title, onclick: function(){ askRename(a); }}),
         h('button', {class: 'btn sm danger', text: 'Supprimer', onclick: function(){ delAnalysis(a); }}))));
   });
+}
+/* renommer : fenêtre commune à la liste et à la barre du rapport ; seul le nom change (analyse et log d'origine intacts) */
+var renameDlg = $('#renameDlg'), renameId = null;
+function askRename(a){
+  if (!a) return;
+  renameId = a.id; $('#renameName').value = a.title; $('#renameErr').hidden = true;
+  renameDlg.showModal(); $('#renameName').select();
+}
+$('#renameCancel').addEventListener('click', function(){ renameDlg.close(); });
+$('#renameForm').addEventListener('submit', function(ev){
+  ev.preventDefault();
+  var t = $('#renameName').value.trim(), er = $('#renameErr'), id = renameId, a = findAnalysis(id);
+  function fail(msg){ er.textContent = msg; er.hidden = false; }
+  if (!t) return fail('Indiquez un nom pour l\'analyse.');
+  if (a && t === a.title) { renameDlg.close(); return; }
+  er.hidden = true; $('#renameOk').disabled = true;
+  api('POST', '/api/analysis/' + id + '/rename', {title: t}).then(function(r){
+    renameDlg.close();
+    var cur = findAnalysis(id); if (cur) cur.title = r.analysis.title;
+    renderRecent(); if (currentId() === id) paintReport(cur);
+    toast('Analyse renommée : « ' + r.analysis.title + ' ».');
+  }, function(e){ fail(e.message); }).then(function(){ $('#renameOk').disabled = false; });
+});
+function paintReport(a){
+  $('#rTitle').textContent = a ? a.title : 'Analyse'; document.title = (a ? a.title + ' — ' : '') + 'Log Splicer';
+  $('#rMeta').textContent = a ? '· ' + a.created : '';
 }
 function delAnalysis(a){
   if (!confirm('Supprimer l\'analyse « ' + a.title + ' » ? Le fichier de logs d\'origine n\'est pas touché.')) return;
@@ -590,16 +650,16 @@ function route(){
   if (!m) {
     rv.hidden = true; home.hidden = false; $('#frame').removeAttribute('src'); document.title = 'Log Splicer'; loadAnalyses(); return;
   }
-  var a = analyses.filter(function(x){ return x.id === m[1]; })[0];
+  var a = findAnalysis(m[1]);
   function show(a){
     home.hidden = true; rv.hidden = false;
-    $('#rTitle').textContent = a ? a.title : 'Analyse'; document.title = (a ? a.title + ' — ' : '') + 'Log Splicer';
-    $('#rMeta').textContent = a ? '· ' + a.created : '';
+    paintReport(a);
     var f = $('#frame'); f.onload = function(){ try { applyTheme(f.contentDocument); } catch(e) {} };
     f.src = '/report/' + m[1] + '?t=' + encodeURIComponent(TOKEN);
-    $('#delBtn').onclick = function(){ if (a) delAnalysis(a); };
+    $('#delBtn').onclick = function(){ var c = findAnalysis(m[1]); if (c) delAnalysis(c); };      /* recherche au clic : le nom a pu changer */
+    $('#renBtn').onclick = function(){ askRename(findAnalysis(m[1])); };
   }
-  if (a) show(a); else loadAnalyses().then(function(){ show(analyses.filter(function(x){ return x.id === m[1]; })[0]); });
+  if (a) show(a); else loadAnalyses().then(function(){ show(findAnalysis(m[1])); });
 }
 window.addEventListener('hashchange', route);
 $('#homeBtn').addEventListener('click', function(){ location.hash = '#/'; });
@@ -618,12 +678,36 @@ function anonPayload(){
   return {categories: cats, terms: $('#anonTerms').value.split('\n')};
 }
 function exportFmt(){ return $('#fmtTree').checked ? 'tree' : 'html'; }
+/* nom et emplacement : sélecteur « Enregistrer sous » natif quand le navigateur l'offre (Edge, Chrome), sinon téléchargement classique */
+var CAN_PICK = typeof window.showSaveFilePicker === 'function', nameDirty = false;
+function exportExt(){ return exportFmt() === 'tree' ? '.zip' : '.splice.html'; }
+function cleanExportName(v){
+  var t = String(v == null ? '' : v).replace(/\s+/g, ' ').replace(/[\\\/:*?"<>|\x00-\x1f]+/g, '_').trim();
+  return t.replace(/(\.splice\.html|\.html|\.zip)$/i, '').replace(/^[. ]+|[. ]+$/g, '').slice(0, 120);
+}
+function defaultExportName(on){      /* nom de l'analyse, sans l'extension du fichier de log (« x.log (+2) » -> « x (+2) ») */
+  var a = findAnalysis(currentId()), t = a ? a.title : 'analyse';
+  t = cleanExportName(t.replace(/(\.(log|txt|out|gz|zip))+(?= \(\+\d+\)$|$)/ig, '')) || cleanExportName(t) || 'analyse';
+  return t + (on ? '-anonymise' : '');
+}
+function syncName(on, tree){
+  $('#exportExt').textContent = exportExt();
+  if (!nameDirty) $('#exportName').value = defaultExportName(on);
+  var w = $('#nameWarn'); w.hidden = !on;
+  w.textContent = 'Anonymisation active : le nom du fichier' + (tree ? ' (repris pour le dossier racine du zip)' : '') +
+    ' n\'est pas anonymisé. S\'il cite le client ou le ticket, modifiez-le avant d\'exporter.';
+}
 function syncAnon(){
   var on = $('#anonOn').checked, tree = exportFmt() === 'tree';
   $('#anonBox').hidden = !on; $('#treeBox').hidden = !tree; $('#treeWarn').hidden = !(tree && !on);
   $('#exportTitle').textContent = tree ? 'Exporter un dossier pour IA (zip)' : 'Exporter le rapport HTML';
   $('#exportGo').textContent = (tree ? 'Exporter le zip' : 'Exporter') + (on ? ' (anonymisé)' : '');
+  syncName(on, tree);
 }
+$('#exportName').addEventListener('input', function(){ nameDirty = this.value.trim() !== ''; });
+$('#saveHint').textContent = CAN_PICK
+  ? 'Une fenêtre « Enregistrer sous » s\'ouvrira pour choisir le dossier (le dernier dossier utilisé est retenu) et ajuster encore le nom.'
+  : 'Ce navigateur enregistre directement dans son dossier de téléchargements (activez « Demander où enregistrer chaque fichier » dans ses réglages pour choisir à chaque fois).';
 function exportErr(msg){ var e = $('#exportErr'); e.hidden = !msg; e.textContent = msg || ''; }
 $('#exportBtn').addEventListener('click', function(){
   if (!currentId()) return;
@@ -634,6 +718,7 @@ $('#exportBtn').addEventListener('click', function(){
     $('#anonOn').checked = !!s.anonymize; $('#anonTerms').value = (s.terms || []).join('\n');
     $('#fmtTree').checked = LS.get('logsplicer:app:exportFmt', 'html') === 'tree'; $('#fmtHtml').checked = !$('#fmtTree').checked;
     $('#ticketTxt').value = '';                                  // jamais conservé d'une analyse à l'autre
+    nameDirty = false;                                           // le nom proposé suit le nom de l'analyse jusqu'à ce qu'on le modifie
     var box = $('#anonCats'); box.replaceChildren();
     r.categories.forEach(function(c){
       box.append(h('label', {class: 'cat'}, h('input', {type: 'checkbox', 'data-cat': c.key, checked: sel.indexOf(c.key) >= 0 || null}),
@@ -685,26 +770,46 @@ $('#anonMap').addEventListener('click', function(){
     toast('Table de correspondance enregistrée : elle contient les valeurs d\'origine, ne l\'envoyez pas avec le rapport.');
   }, function(e){ exportErr(e.message); });
 });
-$('#exportGo').addEventListener('click', function(){
-  var id = currentId(), on = $('#anonOn').checked, btn = $('#exportGo'), tree = exportFmt() === 'tree'; exportErr('');
+async function writeToHandle(handle, blob){
+  var w = await handle.createWritable();
+  try { await w.write(blob); await w.close(); }
+  catch (e) { try { await w.abort(); } catch (e2) {} throw e; }
+}
+$('#exportGo').addEventListener('click', async function(){
+  var id = currentId(), on = $('#anonOn').checked, btn = $('#exportGo'), tree = exportFmt() === 'tree', ext = exportExt(); exportErr('');
+  var base = cleanExportName($('#exportName').value) || defaultExportName(on);
+  $('#exportName').value = base;
   btn.disabled = true;
-  var body = Object.assign(anonPayload(), {anonymize: on});
-  if (tree) body.ticket = $('#ticketTxt').value;
-  fetch('/report/' + id + (tree ? '/export-tree' : '/export'), {method: 'POST', headers: {'X-LS-Token': TOKEN, 'Content-Type': 'application/json'},
-                                       body: JSON.stringify(body)})
-    .then(function(r){
-      if (!r.ok) return r.json().then(function(d){ throw new Error(d.error || ('Erreur ' + r.status)); });
-      var m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
-      return r.blob().then(function(b){ saveBlob(b, m ? m[1] : (tree ? 'dossier-ia.zip' : 'rapport.splice.html')); });
-    })
-    .then(function(){
-      exportDlg.close();
-      var what = tree ? 'Dossier pour IA' : 'Rapport';
-      toast(on ? what + ' anonymisé exporté. Relisez-le avant de l\'envoyer.' : what + ' exporté (non anonymisé).' +
-        (tree ? ' Demandez à l\'IA de commencer par INDEX.md.' : ''));
-    },
-          function(e){ exportErr(e.message); })
-    .then(function(){ btn.disabled = false; });
+  try {
+    var handle = null;
+    if (CAN_PICK) {          /* d'abord : le sélecteur exige un clic récent, et on n'exporte rien si l'on renonce */
+      try {
+        handle = await window.showSaveFilePicker({
+          id: 'logsplicer-export', startIn: 'downloads', suggestedName: base + ext,
+          types: [tree ? {description: 'Dossier pour IA (zip)', accept: {'application/zip': ['.zip']}}
+                       : {description: 'Rapport HTML', accept: {'text/html': ['.html']}}]});
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;                /* fenêtre fermée : rien n'est exporté, le dialogue reste ouvert */
+        handle = null;                                           /* sélecteur inutilisable ici : téléchargement classique */
+      }
+    }
+    var fileName = handle ? handle.name : base + ext;
+    var body = Object.assign(anonPayload(), {anonymize: on, name: cleanExportName(fileName)});   /* le dossier racine du zip suit le nom retenu */
+    if (tree) body.ticket = $('#ticketTxt').value;
+    var r = await fetch('/report/' + id + (tree ? '/export-tree' : '/export'), {method: 'POST',
+      headers: {'X-LS-Token': TOKEN, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) { var d = await r.json().catch(function(){ return {}; }); throw new Error(d.error || ('Erreur ' + r.status)); }
+    var blob = await r.blob();
+    if (handle) await writeToHandle(handle, blob); else saveBlob(blob, fileName);
+    exportDlg.close();
+    var what = tree ? 'Dossier pour IA' : 'Rapport';
+    toast(what + (on ? ' anonymisé' : '') + (handle ? ' enregistré sous « ' : ' téléchargé : « ') + fileName + ' ».' +
+      (on ? ' Relisez-le avant de l\'envoyer.' : ' (non anonymisé)') + (tree ? ' Demandez à l\'IA de commencer par INDEX.md.' : ''));
+  } catch (e) {
+    exportErr(e && e.message ? e.message : String(e));
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 /* ------------------------------------------------------------------ règles personnalisées */
