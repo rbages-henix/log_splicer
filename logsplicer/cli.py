@@ -32,6 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-open", action="store_true", help="ne pas ouvrir le rapport / la fenêtre automatiquement")
     ap.add_argument("--since", help="ignorer ce qui précède cette date (AAAA-MM-JJ [HH:MM[:SS]])")
     ap.add_argument("--until", help="ignorer ce qui suit cette date")
+    ap.add_argument("--track", action="append", default=[], metavar="MOT",
+                    help="mot-clé à suivre (répétable, 20 max) : toutes ses occurrences, quel que soit le niveau, sont "
+                         "datées (heure, ligne, thread) dans les évènements notables ; texte sans casse, ou « re:MOTIF » "
+                         "pour une expression régulière. Ex. : --track ai-test-case-generation")
     ap.add_argument("--gap", type=float, default=2.0, metavar="SEC",
                     help="écart max (s) entre deux erreurs d'un même thread pour former un incident (défaut 2)")
     ap.add_argument("--context", type=float, default=3.0, metavar="SEC",
@@ -116,7 +120,7 @@ def main(argv=None) -> int:
         result = run_analysis(files, gap=args.gap, context=args.context, history_min=args.history,
                               history_events=args.history_events, max_incidents=args.max_incidents,
                               since=args.since, until=args.until, rules_path=args.rules, fmt=args.format,
-                              encoding=args.encoding)
+                              encoding=args.encoding, track=args.track)
     except (FileNotFoundError, ValueError, OSError, Cancelled) as e:      # json.JSONDecodeError est un ValueError
         print(f"Erreur : {e}", file=sys.stderr)
         return 2

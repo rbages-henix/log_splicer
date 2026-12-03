@@ -856,7 +856,7 @@ function resetFilters() {
 function renderTabs() {
   var tabs = $('#tabs'); tabs.replaceChildren();
   var nP = visibleGroups().length;
-  [['problems', 'Problèmes', nP], ['noise', 'Bruit', D.noise.length + muted.size], ['runs', 'Démarrages & évènements', RUNS.length]].forEach(function(t){
+  [['problems', 'Problèmes', nP], ['noise', 'Bruit', D.noise.length + muted.size], ['runs', 'Démarrages & évènements', RUNS.length + (D.notable || []).length]].forEach(function(t){
     tabs.append(h('button', {class: 'tab', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false', onclick: function(){ S.tab = t[0]; renderTabs(); renderView(); }},
       t[1], h('span', {class: 'n', text: t[2]})));
   });

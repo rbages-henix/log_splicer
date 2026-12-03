@@ -155,7 +155,8 @@ class Anonymizer:
               "names": "NOM-{}", "terms": "TERME-{}"}
     KIND_CAT = {"users": "users", "ips": "ips", "hosts": "hosts", "emails": "emails", "names": "names",
                 "terms": "terms", "files": "files"}
-    SKIP_KEYS = {"s", "id", "lv", "level", "ph", "kind", "format", "encoding", "category", "tags", "label", "java"}
+    # « label » n'en fait plus partie : les évènements suivis s'appellent « Suivi : <mot-clé saisi par l'utilisateur> »
+    SKIP_KEYS = {"s", "id", "lv", "level", "ph", "kind", "format", "encoding", "category", "tags", "java"}
 
     def __init__(self, categories: Optional[Iterable[str]] = None, terms=None):
         self.cats = set(CATEGORY_KEYS if categories is None else categories) & set(CATEGORY_KEYS)
@@ -410,6 +411,9 @@ class Anonymizer:
                 f["name"] = self.scrub(name)
             files.append(f)
         m["files"] = files
+        params = m.get("params")
+        if isinstance(params, dict) and params.get("track"):       # mots-clés saisis par l'utilisateur : peuvent citer le client
+            m["params"] = dict(params, track=[self.scrub(str(k)) for k in params["track"]])
         m["rules_extra"] = None                        # chemin local : jamais exporté
         m["anonymized"] = {"categories": sorted(self.cats, key=CATEGORY_KEYS.index), "terms": len(self.terms),
                            "at": time.strftime("%Y-%m-%d %H:%M:%S")}

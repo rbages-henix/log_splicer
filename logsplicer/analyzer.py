@@ -19,7 +19,7 @@ import math
 import os
 import re
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .parser import Event
@@ -40,6 +40,45 @@ class Params:
     max_msg: int = 2000
     max_cluster_events: int = 30
     noise_collapse: int = 25    # au-delà de N modèles distincts pour un même logger, on les fusionne
+    track: List[str] = field(default_factory=list)   # mots-clés à suivre (voir parse_track)
+
+
+MAX_TRACK = 20                  # mots-clés à suivre
+TRACK_KEEP = 200                # occurrences conservées par mot-clé : les 200 premières et les 200 dernières
+NOISE_OCC = 20                  # un message de bruit d'au plus 20 occurrences garde la date de chacune
+
+
+def parse_track(items) -> List[str]:
+    """Normalise les « mots-clés à suivre » : une chaîne par mot-clé (texte recherché sans tenir compte de la casse ;
+    préfixe « re: » pour une expression régulière). Lève ValueError si un motif est invalide ou s'il y en a trop."""
+    out: List[str] = []
+    seen = set()
+    for raw in items or []:
+        s = str(raw).strip()
+        if not s or s.lower() in seen:
+            continue
+        if len(s) > 200:
+            raise ValueError("Mot-clé trop long (200 caractères au maximum).")
+        if s.lower().startswith("re:"):
+            if not s[3:].strip():
+                raise ValueError("Expression régulière vide après « re: ».")
+            try:
+                re.compile(s[3:].strip(), re.I)
+            except re.error as e:
+                raise ValueError(f"Expression régulière invalide « {s} » : {e}")
+        seen.add(s.lower())
+        out.append(s)
+    if len(out) > MAX_TRACK:
+        raise ValueError(f"Trop de mots-clés à suivre ({MAX_TRACK} au maximum).")
+    return out
+
+
+def _compile_track(items) -> List[dict]:
+    out = []
+    for s in parse_track(items):
+        rx = re.compile(s[3:].strip() if s.lower().startswith("re:") else re.escape(s), re.I)
+        out.append({"kw": s, "rx": rx, "count": 0, "head": [], "tail": collections.deque(maxlen=TRACK_KEEP)})
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -294,7 +333,7 @@ class Group:
 
 class NoiseGroup:
     __slots__ = ("logger", "template", "level", "count", "first", "last", "sample", "line", "reason", "boot",
-                 "threads", "ts", "variants")
+                 "threads", "ts", "variants", "occ")
 
     def __init__(self, ev: Event, template: str, reason):
         self.logger = ev.logger
@@ -310,6 +349,7 @@ class NoiseGroup:
         self.threads = collections.Counter()
         self.ts: List[int] = []
         self.variants = 1
+        self.occ: List[tuple] = []          # (heure, ligne, fichier, thread) des premières occurrences
 
 
 def _short(logger: str, _cache={}) -> str:
@@ -346,6 +386,7 @@ class Analyzer:
         self.incident_seq = 0
         self.problem_events = 0
         self.noise_events = 0
+        self.track = _compile_track(self.p.track)
 
     # ----------------------------------------------------------------- entrée
     def feed(self, ev: Event) -> None:
@@ -364,6 +405,8 @@ class Analyzer:
 
         if self.rules.markers is not None:
             self._markers(ev)
+        if self.track:
+            self._check_track(ev)
         if ev.ts - self._last_flush > 500:
             self._flush_due(ev.ts)
 
@@ -458,6 +501,8 @@ class Analyzer:
             g.last = ev.ts
         if len(g.ts) < 3000:
             g.ts.append(ev.ts)
+        if len(g.occ) < NOISE_OCC:
+            g.occ.append((ev.ts, ev.line, ev.file, ev.thread))
         if self.phase == "boot":
             g.boot += 1
         if len(g.threads) < 12 or ev.thread in g.threads:
@@ -473,6 +518,20 @@ class Analyzer:
                                          "lg": _short(ev.logger), "m": ev.msg[:400], "run": self.run_id,
                                          "th": ev.thread})
                 return
+
+    def _check_track(self, ev: Event) -> None:
+        """Mots-clés à suivre : tout évènement (quel que soit son niveau) dont le logger, le message ou le contexte MDC
+        contient un mot-clé est conservé (première ligne seulement), avec son thread, pour dater et chronométrer."""
+        text = f"{ev.logger} {ev.msg} {ev.mdc}"
+        for t in self.track:
+            if t["rx"].search(text):
+                t["count"] += 1
+                d = {"t": ev.ts, "l": ev.line, "f": ev.file, "lv": ev.level, "lg": _short(ev.logger),
+                     "m": ev.msg[:600], "x": ev.mdc[:160], "run": self.run_id, "th": ev.thread}
+                if len(t["head"]) < TRACK_KEEP:
+                    t["head"].append(d)
+                else:
+                    t["tail"].append(d)
 
     # ----------------------------------------------------------------- contexte
     @staticmethod
@@ -718,12 +777,19 @@ class Analyzer:
         noise_out = self._noise_out()
         used = {e["s"] for g in groups_out for i in g["incidents"] for e in i["ev"] if e["s"]}
         stacks = {k: v for k, v in self.stacks.items() if k in used}
+        tracked, track_events = [], []
+        for t in self.track:
+            evs = t["head"] + list(t["tail"])
+            tracked.append({"kw": t["kw"], "count": t["count"], "omitted": t["count"] - len(evs)})
+            track_events += [dict(e, label="Suivi : " + t["kw"]) for e in evs]
+        # les évènements suivis rejoignent la liste des notables (onglet « Démarrages & évènements notables »)
+        notable = sorted(self.notable + track_events, key=lambda x: (x["t"], x["l"])) if track_events else self.notable
         return {
             "meta": {**meta, "first": t0, "last": t1, "events": self.total_events, "levels": dict(self.levels),
                      "problem_events": self.problem_events, "noise_events": self.noise_events,
                      "groups": len(groups_out), "incidents": sum(g["count"] for g in groups_out)},
             "runs": self.runs, "stacks": stacks, "timeline": timeline, "groups": groups_out,
-            "noise": noise_out, "notable": self.notable,
+            "noise": noise_out, "notable": notable, "tracked": tracked,
         }
 
     def _noise_out(self) -> List[dict]:
@@ -738,7 +804,8 @@ class Analyzer:
                     "tpl": template if template is not None else g.template[:200], "count": n,
                     "first": g.first, "last": g.last, "sample": g.sample, "line": g.line, "reason": g.reason,
                     "boot": g.boot / n if n else 0, "threads": g.threads.most_common(3),
-                    "periodic": detect_periodic(g.ts), "variants": variants, "samples": samples or []}
+                    "periodic": detect_periodic(g.ts), "variants": variants, "samples": samples or [],
+                    "occ": [list(o) for o in g.occ] if variants == 1 and n <= NOISE_OCC else []}
 
         for logger, gs in by_logger.items():
             levels = {g.level for g in gs}

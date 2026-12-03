@@ -27,8 +27,9 @@ dédiée (Edge/Chrome en mode « app », sinon le navigateur par défaut).
 1. **Déposez** vos fichiers de logs dans la fenêtre — ou **Choisir des fichiers…** (fenêtre Windows : le fichier est lu
    sur place, sans copie, pratique pour les gros logs). `.log`, `.txt`, `.gz`, `.zip` ; plusieurs fichiers possibles
    (logs en rotation) : ils sont classés par date de modification, réordonnables avec ↑ ↓.
-2. *Options d'analyse* (facultatif) : nom de l'analyse, écart max d'une chaîne d'erreurs, historique du thread,
-   période *depuis / jusqu'à*… Elles sont mémorisées.
+2. *Options d'analyse* (facultatif) : nom de l'analyse, **mots-clés à suivre** (voir plus bas), écart max d'une chaîne
+   d'erreurs, historique du thread, période *depuis / jusqu'à*… Elles sont mémorisées (sauf les mots-clés, propres à
+   chaque analyse).
 3. **Analyser** : barre de progression avec bouton *Annuler*, puis le rapport s'affiche.
 4. **Analyses récentes** : chaque analyse est conservée (compressée) et se rouvre en un clic, sans relire le log ;
    **Exporter…** produit le rapport HTML autonome à joindre à un ticket, avec une option
@@ -63,6 +64,8 @@ python splice.py squash-tm.log --anonymize --anon-term "Acme" --anon-term "Proje
                                                # rapport anonymisé : squash-tm.anonymise.splice.html (+ table de correspondance)
 python splice.py squash-tm.log --anonymize --tree arbo.zip --ticket ticket.txt --no-open
                                                # + « dossier pour IA » (zip arborescent, voir plus bas) avec le ticket anonymisé
+python splice.py squash-tm.log --track ai-test-case-generation --track "re:timeout|timed out" --tree arbo.zip
+                                               # suit un mot-clé (ou une regex « re:… ») à tous les niveaux, avec son thread et ses dates
 ```
 
 Avec des fichiers et sans `--gui`, c'est le mode ligne de commande (rapport HTML autonome à côté du log).
@@ -83,7 +86,7 @@ Le fichier est lu **en flux** : pas de limite de taille en mémoire (≈ 7 Mo/s 
 | Filtres (gauche) | Recherche (`mot`, `-exclu`), niveau, catégorie, type de cause (DNS, timeout, auth, SSL, BDD…), démarrage. Raccourci `/` pour chercher. |
 | Onglet **Problèmes** | Groupes triés par gravité/fréquence, rangés par catégorie. Un clic déplie : chaîne d'exceptions, « se manifeste par », threads, URI, utilisateurs, IP, puis les incidents (contexte + piles). Boutons *Copier le résumé (Markdown)* et *Copier cet incident* pour un ticket. |
 | Onglet **Bruit** | Démarrage / tâches périodiques / autres, + les groupes que vous avez masqués. |
-| Onglet **Démarrages & évènements** | Tableau des redémarrages (cliquer = filtrer) et évènements INFO notables (échecs d'authentification, arrêts…). |
+| Onglet **Démarrages & évènements** | Tableau des redémarrages (cliquer = filtrer) et évènements INFO notables (échecs d'authentification, arrêts…), plus les lignes des **mots-clés suivis** (type `Suivi : …`). |
 
 **Marquer comme bruit** : sur un groupe, le déplace dans l'onglet Bruit. C'est mémorisé et réappliqué aux analyses
 suivantes, d'un client à l'autre (dans l'application : `muted.json` ; dans un rapport HTML exporté ouvert seul :
@@ -158,10 +161,17 @@ timeline.md                    pics d'ERROR et de WARN dans le temps, groupes ac
 threads.md                     familles de threads + chronologie des incidents thread par thread
 entities.md                    URL, utilisateurs, clients → groupes où ils apparaissent
 noise.md                       ce qui a été écarté comme bruit (garde-fou : « ça n'existe pas » → vérifier ici)
+noise-rare.md                  messages de bruit rares (≤ 20 occurrences) avec leurs dates, thread et ligne
+notable.md                     évènements INFO notables (échecs d'authentification, arrêts…) datés, s'il y en a
+tracked/<NN-mot-clé>.md        un fichier par mot-clé suivi (voir plus bas), s'il y en a
 errors/<NN-catégorie>/<gN-cause>/summary.md          fiche du groupe : période, périodicité, threads, URL, chaîne d'exceptions…
 errors/<NN-catégorie>/<gN-cause>/incident-<n>.md     un incident : historique du thread AVANT l'erreur, évènements, piles
 stacks/<id>.txt                piles d'appels complètes (une seule fois chacune)
 ```
+
+Chaque `incident-<n>.md` se termine par **« Voir aussi »** : les autres incidents du même thread dans les ± 5 s, avec
+l'écart signé et le chemin du fichier. Une même panne qui sort sous deux causes (par exemple un incident d'appel
+distant et celui du client HTTP qui l'a subi) se retrouve ainsi sans parcourir `threads.md`.
 
 Chaque fichier est court et autonome (la médiane fait ~1 Ko), les chemins sont ASCII et courts (limite Windows de 260
 caractères), les heures et numéros de ligne (`L13172`) sont ceux du log d'origine pour que les conclusions restent
@@ -175,8 +185,31 @@ un premier tri, et on peut coller un `summary.md` ou un `incident-<n>.md` à la 
 
 Limites : comme pour le rapport, seuls les premiers et derniers incidents d'un groupe ont leur fichier (les autres sont
 comptés, avec leurs pics horaires) ; une pile de plus de 100 000 caractères est tronquée ; l'IA ne voit pas le log brut,
-donc une trace classée « bruit » n'est visible que dans `noise.md`. **Envoyer ces fichiers à un service d'IA externe reste
-une décision à prendre au regard des règles du client** : l'export non anonymisé est signalé par un avertissement.
+donc une trace classée « bruit » n'est visible que dans `noise.md` / `noise-rare.md` (qui ne gardent que les 20
+premières occurrences datées de chaque message) ou, si vous l'avez demandée, dans `tracked/`. **Envoyer ces fichiers à
+un service d'IA externe reste une décision à prendre au regard des règles du client** : l'export non anonymisé est
+signalé par un avertissement.
+
+### Suivre des mots-clés (durées d'appel, timeouts)
+
+Les lignes INFO d'un appel et de sa réponse sont du bruit pour le découpage : elles n'apparaissent donc pas dans les
+incidents, et une durée d'appel est introuvable. Pour la retrouver, indiquez des **mots-clés à suivre** à l'analyse
+(zone *Options d'analyse* de l'application, un par ligne ; ou `--track MOT`, répétable). Texte simple sans tenir compte de
+la casse, ou `re:motif` pour une expression régulière (20 mots-clés max). Le mot-clé est cherché dans le logger, le
+message et le contexte (MDC) de **toutes les lignes, tous niveaux**. Pour chacun :
+
+- les lignes datées (heure, niveau, thread, ligne du fichier, message) rejoignent l'onglet *Démarrages & évènements* du
+  rapport (type `Suivi : …`) et, dans le dossier pour IA, `tracked/<NN-mot-clé>.md` ;
+- chaque ligne porte le **Δ thread** : le temps écoulé depuis l'évènement précédent du même thread. Entre une requête et
+  sa réponse, c'est la durée de l'appel (affichée en gras dès 1 s) ;
+- `tracked/…` signale les **écarts identiques répétés** (à 0,1 s près, entre 1 s et 30 min) : trois fois 120,0 s sur des
+  threads différents, c'est typiquement un timeout fixé quelque part ; et liste les plus longs écarts ;
+- au-delà de 400 occurrences, seules les 200 premières et les 200 dernières sont gardées (le nombre omis est indiqué).
+
+Les mots-clés suivis sont anonymisés comme le reste (un utilisateur cité devient `USER-n`, y compris dans le nom du
+fichier). Seule la **première ligne** de chaque message est conservée (600 caractères max) : les **corps de requêtes et
+de réponses HTTP ne sont volontairement pas repris**, car ils contiennent des données métier du client (prompts,
+exigences) que l'anonymiseur ne peut pas nettoyer.
 
 ## Comment ça découpe
 

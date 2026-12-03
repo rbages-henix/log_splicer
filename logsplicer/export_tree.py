@@ -28,6 +28,11 @@ MAX_THREAD_ENTRIES = 40
 MAX_NOISE_DETAILED = 30
 MAX_NOISE_LINES = 400
 MAX_ENTITY_ROWS = 200
+MAX_NOTABLE_LINES = 400
+MAX_RARE_ENTRIES = 600
+SEE_ALSO_WINDOW_MS = 5000     # « Voir aussi » : autres incidents du même thread à ± 5 s
+SEE_ALSO_MAX = 8
+TRACK_PREFIX = "Suivi : "     # préfixe des libellés des évènements suivis (cf. analyzer.result)
 
 
 # --------------------------------------------------------------------------- #
@@ -64,6 +69,12 @@ def dur(ms) -> str:
         return f"{h} h {m:02d} min"
     d, h = divmod(h, 24)
     return f"{d} j {h} h"
+
+
+def dur_exact(ms) -> str:
+    """Durée au millième de seconde jusqu'à 10 min (pour chronométrer un appel), sinon lisible comme `dur`."""
+    ms = int(ms)
+    return f"{ms / 1000:.3f} s" if ms < 600_000 else dur(ms)
 
 
 def num(n) -> str:
@@ -122,10 +133,15 @@ class _Tree:
         self.tl = result.get("timeline") or {}
         self.stacks: Dict[str, str] = result.get("stacks") or {}
         self.ticket = ticket
+        self.tracked: List[dict] = result.get("tracked") or []
+        self.notable: List[dict] = result.get("notable") or []
         self.files: Dict[str, str] = {}
         self.gpath: Dict[str, str] = {}
         self.cat_order: List[tuple] = []
         self.stack_use: Dict[str, List[tuple]] = collections.defaultdict(list)
+        self.inc_path: Dict[int, str] = {}
+        self.by_thread: Dict[str, List[tuple]] = collections.defaultdict(list)
+        self.tracked_path: Dict[str, str] = {}
         self._layout()
 
     # ------------------------------------------------------------- mise en page des dossiers
@@ -145,9 +161,15 @@ class _Tree:
                 self.gpath[g["id"]] = f"{cdir}/{g['id']}-{slug(g.get('title', ''), 28)}"
         for g in self.groups:
             for inc in g.get("incidents", []):
+                self.inc_path[inc["id"]] = f"{self.gpath[g['id']]}/incident-{inc['id']}.md"
+                self.by_thread[inc.get("th") or "?"].append((inc["t"], inc.get("t2", inc["t"]), inc["id"], g, inc.get("lv")))
                 for e in inc.get("ev", []):
                     if e.get("s"):
                         self.stack_use[e["s"]].append((g["id"], inc["id"], e.get("l"), e.get("f")))
+        for lst in self.by_thread.values():
+            lst.sort(key=lambda x: x[0])
+        for i, tr in enumerate(self.tracked, 1):
+            self.tracked_path[tr["kw"]] = f"tracked/{i:02d}-{slug(tr['kw'], 40)}.md"
 
     def loc(self, f, line) -> str:
         files = self.meta.get("files") or []
@@ -192,6 +214,18 @@ class _Tree:
                      "`email-4@anonyme.invalid`, `NOM-5`…) : un même pseudonyme désigne toujours la même valeur dans "
                      "tous les fichiers. La table de correspondance n'est pas fournie : ne cherchez pas à retrouver "
                      "les vraies valeurs.")
+        if self.tracked:
+            L += ["", "## Mots-clés suivis", "",
+                  "Mots-clés demandés à l'analyse : toutes leurs occurrences (tous niveaux, y compris INFO) sont datées avec "
+                  "leur thread et leur ligne, ce qui permet de chronométrer un appel (requête → réponse) ou de situer une "
+                  "action. **À consulter en priorité si le ticket parle d'un fonctionnement précis.**", ""]
+            rows = []
+            for tr in self.tracked:
+                evs = self._tracked_events(tr)
+                rows.append([code(tr["kw"], 60), num(tr.get("count", 0)),
+                             (f"{ts(evs[0]['t'])} → {ts(evs[-1]['t'])}" if evs else "—"),
+                             "`" + self.tracked_path[tr["kw"]] + "`"])
+            L += table(["mot-clé", "occurrences", "période", "fichier"], rows)
         L += ["", "## Mode d'emploi", "",
               "1. Si `TICKET.md` existe, lisez-le : repérez les symptômes (message d'erreur, exception, URL, utilisateur, "
               "thread, date et heure).",
@@ -203,8 +237,11 @@ class _Tree:
               "4. Remontez la chaîne : la section « Historique du thread » d'un incident montre ce que le thread faisait "
               "avant l'erreur (appel d'origine, délai). `runs.md` dit si l'erreur suit un redémarrage.",
               "5. Avant de conclure qu'une trace n'existe pas, consultez `noise.md` : c'est ce qui a été écarté comme "
-              "bruit (niveau, fréquence, raison). Un groupe ou un message absent des tableaux peut s'y trouver.",
-              "6. Dans vos conclusions, citez le groupe (`g3`), l'incident (`#3713`) et la ligne du log d'origine (`L13172`) "
+              "bruit (niveau, fréquence, raison). Un groupe ou un message absent des tableaux peut s'y trouver. "
+              "Les messages rares (20 occurrences au plus) y sont aussi datés un par un dans `noise-rare.md`.",
+              "6. Pour un fonctionnement précis (appel IA, synchronisation…), regardez les mots-clés suivis (`tracked/`, "
+              "s'il y en a) : chaque ligne porte l'heure, le thread et l'écart avec l'évènement précédent du même thread.",
+              "7. Dans vos conclusions, citez le groupe (`g3`), l'incident (`#3713`) et la ligne du log d'origine (`L13172`) "
               "pour que l'on puisse vérifier dans le fichier de logs.", "",
               "## Conventions", "",
               "- Les heures sont celles écrites dans les logs (heure du serveur, sans fuseau).",
@@ -237,7 +274,11 @@ class _Tree:
               "- `timeline.md` : répartition des erreurs dans le temps, pics, groupes actifs à chaque créneau.",
               "- `threads.md` : familles de threads et chronologie des incidents thread par thread.",
               "- `entities.md` : URL, utilisateurs et clients rencontrés, avec les groupes où ils apparaissent.",
-              "- `noise.md` : ce qui a été écarté comme bruit.",
+              "- `noise.md` : ce qui a été écarté comme bruit ; `noise-rare.md` : les messages rares, datés un par un.",
+              ] + (["- `tracked/` : une chronologie par mot-clé suivi (heure, thread, écart avec l'évènement précédent du même thread)."]
+                   if self.tracked else []) + (
+              ["- `notable.md` : évènements notables repérés par les règles (échecs d'authentification, arrêts, mémoire…)."]
+              if self._rule_notable() else []) + [
               "- `stacks/` : piles d'appels complètes (une fois chacune, référencées par leur identifiant).", "",
               f"*Généré par Log Splicer {__version__} le {m.get('generated') or time.strftime('%Y-%m-%d %H:%M:%S')}.*"]
         self.add("INDEX.md", L)
@@ -278,7 +319,7 @@ class _Tree:
             L += ["", f"## Groupes observés — {label}", ""]
             top = sorted(per_run[rid], key=lambda x: (-LEVEL_RANK.get(x[1].get("level"), 0), -x[0]))[:12]
             for c, g in top:
-                L.append(f"- {g['id']} · {g.get('level')} · {c}× — {cell(g.get('title'), 110)} "
+                L.append(f"- {g['id']} · {g.get('level')} · {c}× — {one_line(g.get('title'), 110)} "
                          f"(`{self.gpath[g['id']]}/`)")
             if len(per_run[rid]) > 12:
                 L.append(f"- … et {len(per_run[rid]) - 12} autre(s) groupe(s) (voir `INDEX.md`).")
@@ -344,7 +385,7 @@ class _Tree:
             items.sort(key=lambda x: x[0])
             L += [f"### {code(name, 80)} — {len(items)} incident(s)", ""]
             for t, inc, g in items[:MAX_THREAD_ENTRIES]:
-                L.append(f"- {ts(t)} · incident #{inc['id']} · {g['id']} · {inc.get('lv')} — {cell(g.get('title'), 100)}")
+                L.append(f"- {ts(t)} · incident #{inc['id']} · {g['id']} · {inc.get('lv')} — {one_line(g.get('title'), 100)}")
             if len(items) > MAX_THREAD_ENTRIES:
                 L.append(f"- … {len(items) - MAX_THREAD_ENTRIES} autre(s)")
             L.append("")
@@ -374,6 +415,110 @@ class _Tree:
             L.append("")
         self.add("entities.md", L)
 
+    # ------------------------------------------------------------- tracked/ et notable.md
+    def _tracked_events(self, tr: dict) -> List[dict]:
+        label = TRACK_PREFIX + tr["kw"]
+        return [n for n in self.notable if n.get("label") == label]
+
+    def _rule_notable(self) -> List[dict]:
+        kws = {TRACK_PREFIX + tr["kw"] for tr in self.tracked}
+        return [n for n in self.notable if n.get("label") not in kws]
+
+    def tracked_files(self) -> None:
+        """Une chronologie par mot-clé suivi, avec l'écart avec l'évènement précédent du même thread : sur une paire
+        requête → réponse, c'est la durée de l'appel."""
+        for tr in self.tracked:
+            evs = self._tracked_events(tr)
+            omitted = max(0, int(tr.get("omitted", 0)))
+            L = [f"# Suivi du mot-clé {code(tr['kw'], 120)}", "",
+                 "Occurrences de ce mot-clé dans le log (cherché dans le logger, le message et le contexte MDC, sans tenir "
+                 "compte de la casse ; première ligne de chaque évènement seulement), tous niveaux confondus.", "",
+                 f"- Occurrences dans le log : {num(tr.get('count', 0))} ; listées ici : {len(evs)}"
+                 + (f" ({num(omitted)} du milieu omises : seules les premières et les dernières sont conservées)"
+                    if omitted else "")]
+            if evs:
+                L.append(f"- Période : {ts(evs[0]['t'], True)} → {ts(evs[-1]['t'], True)}")
+            L += ["- **Δ thread** = temps écoulé depuis l'évènement précédent suivi sur le même thread. Sur une paire "
+                  "requête → réponse, c'est la durée de l'appel ; une requête sans réponse se repère à l'absence de "
+                  "ligne suivante sur son thread.", ""]
+            half = len(evs) // 2 if omitted else -1
+            last: Dict[str, int] = {}
+            gaps: List[tuple] = []
+            body: List[str] = []
+            for i, e in enumerate(evs):
+                if i == half:
+                    body.append(f"- … {num(omitted)} occurrence(s) omise(s) …")
+                    last = {}
+                th = e.get("th") or "?"
+                delta = ""
+                if th in last:
+                    d = e["t"] - last[th]
+                    delta = f" **(Δ thread +{dur_exact(d)})**" if d >= 1000 else f" (Δ thread +{dur_exact(d)})"
+                    gaps.append((d, e))
+                last[th] = e["t"]
+                ctx = f" — contexte {code(e['x'], 160)}" if e.get("x") else ""
+                body.append(f"- {ts(e['t'], True)} {self.loc(e.get('f'), e.get('l'))} {e.get('lv') or ''} {e.get('lg') or ''} "
+                            f"[{th}] : {one_line(e.get('m'), 300)}{delta}{ctx}")
+            # au-delà de 30 min, c'est un thread réutilisé pour autre chose, pas la durée d'un appel
+            usable = [g for g in gaps if 1000 <= g[0] < 1_800_000]
+            same = collections.Counter(round(d / 1000.0, 1) for d, _e in usable)
+            repeated = sorted(((v, c) for v, c in same.items() if c >= 2), key=lambda x: (-x[1], -x[0]))[:5]
+            if repeated:
+                L += ["## Écarts identiques répétés (signe possible d'un délai d'expiration)", "",
+                      "Un même écart (à 0,1 s près) qui revient plusieurs fois n'est généralement pas un hasard : "
+                      "c'est typiquement un timeout.", ""]
+                for v, c in repeated:
+                    ex = [e for d, e in usable if round(d / 1000.0, 1) == v][:3]
+                    where = " ; ".join(ts(e["t"]) + " " + self.loc(e.get("f"), e.get("l")) for e in ex)
+                    L.append(f"- {v:.1f} s × {c} — par ex. {where}")
+                L.append("")
+            long_gaps = sorted(usable, key=lambda x: -x[0])[:5]
+            if long_gaps:
+                L += ["## Plus longs écarts (1 s à 30 min) sur un même thread", ""]
+                L += [f"- +{dur_exact(d)} jusqu'à {ts(e['t'], True)} {self.loc(e.get('f'), e.get('l'))} [{e.get('th') or '?'}]"
+                      for d, e in long_gaps]
+                L.append("")
+            L += ["## Chronologie", ""] + (body or ["Aucune occurrence."])
+            self.add(self.tracked_path[tr["kw"]], L)
+
+    def notable_file(self) -> None:
+        evs = self._rule_notable()
+        if not evs:
+            return
+        L = ["# Évènements notables", "",
+             "Évènements INFO repérés par les règles « notable » (échecs d'authentification, arrêts, mémoire…), dans "
+             "l'ordre chronologique. Les évènements suivis par mot-clé sont dans `tracked/`.", ""]
+        for e in evs[:MAX_NOTABLE_LINES]:
+            L.append(f"- {ts(e['t'], True)} {self.loc(e.get('f'), e.get('l'))} **{one_line(e.get('label'))}** — "
+                     f"{e.get('lg') or ''} [{e.get('th') or '?'}] : {one_line(e.get('m'), 300)}")
+        if len(evs) > MAX_NOTABLE_LINES:
+            L.append(f"- … {len(evs) - MAX_NOTABLE_LINES} autre(s)")
+        self.add("notable.md", L)
+
+    # ------------------------------------------------------------- noise-rare.md
+    def noise_rare(self) -> None:
+        rows = [n for n in (self.r.get("noise") or []) if n.get("occ")]
+        rows.sort(key=lambda n: n["occ"][0][0])
+        L = ["# Messages rares écartés comme bruit", "",
+             "Messages de bruit qui n'apparaissent que quelques fois (20 au plus) : une action ponctuelle, un test de "
+             "configuration, un redémarrage… Classés par date de première occurrence ; chaque occurrence est datée (heure, "
+             "ligne, thread). Les messages fréquents sont dans `noise.md`.", ""]
+        if not rows:
+            L.append("Aucun message rare daté (ou analyse enregistrée avec une ancienne version : relancez l'analyse).")
+        for n in rows[:MAX_RARE_ENTRIES]:
+            occ = [f"{ts(t)} {self.loc(f, l)} [{th}]" for t, l, f, th in n["occ"]]
+            total = len(occ)
+            if total > 8:                                   # on garde les 6 premières et la dernière
+                occ = occ[:6] + [f"… ({total - 7} autres) …"] + occ[-1:]
+            if len(occ) == 1:
+                L.append(f"- {occ[0]} {n.get('level')} {n.get('logger')} : {code(n.get('sample'), 300)}")
+            else:
+                L.append(f"- {total}× {n.get('level')} {n.get('logger')} : {code(n.get('sample'), 300)} — occurrences : "
+                         + " ; ".join(occ))
+        if len(rows) > MAX_RARE_ENTRIES:
+            L.append(f"- … {len(rows) - MAX_RARE_ENTRIES} message(s) rare(s) plus récents non listés.")
+        self.add("noise-rare.md", L)
+
     # ------------------------------------------------------------- noise.md
     def noise(self) -> None:
         noise = self.r.get("noise") or []
@@ -381,7 +526,8 @@ class _Tree:
         L = ["# Bruit écarté", "",
              f"{num(total)} évènement(s) en {len(noise)} message(s) distinct(s) ont été écartés des groupes d'erreurs "
              "(messages répétitifs ou sans rapport avec un problème). **Consultez ce fichier avant de conclure qu'une "
-             "trace n'existe pas.** Les gabarits remplacent les valeurs variables : `<id>` identifiant, `N` nombre.", ""]
+             "trace n'existe pas.** Les gabarits remplacent les valeurs variables : `<id>` identifiant, `N` nombre. "
+             "Les messages rares (20 occurrences au plus) sont datés un par un dans `noise-rare.md`.", ""]
         for i, n in enumerate(noise[:MAX_NOISE_DETAILED], 1):
             per = n.get("periodic")
             L += [f"### {i}. {n.get('logger')} — {n.get('level')} — {num(n.get('count', 0))}×", "",
@@ -499,6 +645,18 @@ class _Tree:
             L.append(f"- **Requête d'origine** : première trace connue {self.loc(req.get('f'), req.get('l'))} à "
                      f"{hms(req['t'])}, soit {dur(max(0, t - req['t']))} avant l'erreur"
                      + (" (peut-être plus ancienne : l'historique conservé est tronqué)" if req.get("older") else ""))
+        near = [x for x in self.by_thread.get(inc.get("th") or "?", [])
+                if x[2] != inc["id"] and t - SEE_ALSO_WINDOW_MS <= x[0] <= t2 + SEE_ALSO_WINDOW_MS]
+        if near:
+            L += ["", f"## Voir aussi (autres incidents du même thread à ± {SEE_ALSO_WINDOW_MS // 1000} s)", "",
+                  "Une même panne est souvent signalée sous plusieurs causes (exception, puis exception qui l'enrobe) : "
+                  "ces incidents en font probablement partie.", ""]
+            for st, _st2, iid, g2, lv in near[:SEE_ALSO_MAX]:
+                d = st - t
+                L.append(f"- #{iid} · {g2['id']} · {lv} · {'+' if d >= 0 else '−'}{dur(abs(d))} — "
+                         f"{one_line(g2.get('title'), 100)} (`{self.inc_path[iid]}`)")
+            if len(near) > SEE_ALSO_MAX:
+                L.append(f"- … {len(near) - SEE_ALSO_MAX} autre(s)")
         before = inc.get("before") or []
         if before:
             L += ["", f"## Historique du thread avant l'erreur ({len(before)} évènement(s), du plus ancien au plus récent)", ""]
@@ -547,6 +705,9 @@ class _Tree:
         self.threads()
         self.entities()
         self.noise()
+        self.noise_rare()
+        self.tracked_files()
+        self.notable_file()
         for g in self.groups:
             self.group(g)
         self.stack_files()

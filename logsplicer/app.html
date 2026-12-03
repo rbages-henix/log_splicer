@@ -94,6 +94,7 @@ a.btn{text-decoration:none;display:inline-block}
 .og label{display:grid;gap:3px;font-size:12.5px;color:var(--ink2)}
 .og input{border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:5px 8px;color:var(--ink)}
 .og .wide{grid-column:1/-1}
+.og textarea{min-height:64px;border:1px solid var(--ring);background:var(--bg);border-radius:6px;padding:5px 8px;color:var(--ink);font:12.5px/1.4 var(--mono)}
 .og small{font-size:11.5px}
 .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 
@@ -194,9 +195,13 @@ textarea{width:100%;min-height:260px;resize:vertical;font:12.5px/1.45 var(--mono
     </section>
 
     <details class="card opts" id="opts">
-      <summary>Options d'analyse</summary>
+      <summary>Options d'analyse (dont mots-clés à suivre)</summary>
       <div class="og">
         <label class="wide">Nom de l'analyse (facultatif)<input id="o_title" placeholder="ex. Client X — ticket 12345"></label>
+        <label class="wide">Mots-clés à suivre (facultatif, un par ligne)
+          <textarea id="o_track" spellcheck="false" placeholder="ai-test-case-generation&#10;re:timeout|timed out"></textarea>
+          <small>Toutes les occurrences (tous niveaux) sont datées avec leur thread et leur ligne : onglet « Démarrages &amp; évènements notables » et, dans le dossier pour IA, <code>tracked/</code>.
+            Texte sans tenir compte de la casse, ou <code>re:motif</code> pour une expression régulière. Propre à cette analyse, non mémorisé.</small></label>
         <label>Écart max d'une chaîne d'erreurs (s)<input id="o_gap" type="number" min="0" step="0.5"></label>
         <label>Contexte après l'erreur (s)<input id="o_context" type="number" min="0" step="1"></label>
         <label>Historique du thread avant l'erreur (min)<input id="o_history_min" type="number" min="0" step="1"></label>
@@ -401,6 +406,8 @@ function readParams(){
   OPT_IDS.forEach(function(k){ var v = $('#o_' + k).value.trim(); if (v !== '') p[k] = v; });
   if ($('#o_since').value) p.since = $('#o_since').value;
   if ($('#o_until').value) p.until = $('#o_until').value;
+  var tk = $('#o_track').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+  if (tk.length) p.track = tk;
   return p;
 }
 

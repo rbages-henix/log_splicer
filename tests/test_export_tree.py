@@ -150,7 +150,8 @@ class EdgeCaseTests(unittest.TestCase):
         empty = {"meta": {}, "runs": [], "stacks": {}, "timeline": {}, "groups": [], "noise": [], "notable": []}
         f = build_tree(empty)
         self.assertIn("0 groupe", f["INDEX.md"])
-        self.assertEqual(sorted(f), ["INDEX.md", "entities.md", "noise.md", "runs.md", "threads.md", "timeline.md"])
+        self.assertEqual(sorted(f), ["INDEX.md", "entities.md", "noise-rare.md", "noise.md", "runs.md", "threads.md",
+                                     "timeline.md"])
         tmp = tempfile.mkdtemp()
         try:
             p = os.path.join(tmp, "calme.log")

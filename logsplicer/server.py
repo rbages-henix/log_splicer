@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from .analyzer import load_rules
+from .analyzer import load_rules, parse_track
 from .anonymize import CATEGORIES, CATEGORY_KEYS, Anonymizer, anonymize_result, parse_terms
 from .export_tree import zip_bytes
 from .parser import Cancelled
@@ -134,6 +134,13 @@ class App:
         for k in ("since", "until"):
             if params.get(k):
                 clean[k] = str(params[k]).replace("T", " ")
+        tr = params.get("track")
+        if tr:
+            if isinstance(tr, str):
+                tr = tr.splitlines()
+            if not isinstance(tr, list):
+                raise ValueError("Liste de mots-clés attendue.")
+            clean["track"] = parse_track(tr)            # ValueError (motif invalide, trop de mots-clés) => requête refusée
         names = [os.path.basename(p) for p in paths]
         name = title or (names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else ""))
         job = Job(uuid.uuid4().hex[:10], name)
